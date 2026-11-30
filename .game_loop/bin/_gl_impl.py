@@ -3668,9 +3668,16 @@ wake you to do the announced work."""
 # WHAT IT CANNOT SEE: whether an item really needs nobody. "Blocked on a second source" ends the turn
 # whether or not a second search would have found one. It turns a silent leftover into a stated
 # reason, which a human can judge, and does no more than that.
+#
+# ONE VERB LIST FOR BOTH PATTERNS (wholesale-command-station, 2026-11-30). They named only "done" and
+# "finished", so a closing "Not built yet:" over three items was allowed. Built, shipped, implemented
+# and wired say the same thing. The two patterns had already drifted apart: the heading lacked
+# "not yet finished", which the label had. One list stops that recurring with the next verb.
+_LEFTOVER_VERBS = r"(?:done|finished|built|shipped|implemented|wired)"
+_LEFTOVER_NOT = rf"not {_LEFTOVER_VERBS}(?: yet)?|not yet {_LEFTOVER_VERBS}"
 _LEFTOVER_LABEL_PAT = re.compile(
     r"^\s*(?:#{1,6}\s*)?(?:[-*•]\s*)?(\*{0,2})"
-    r"(not (?:done|finished)(?: yet)?|not yet (?:done|finished)|"
+    rf"({_LEFTOVER_NOT}|"
     r"still (?:to do|open|outstanding|undone|left)|left (?:to do|undone|open|over)|"
     r"leftovers?|remaining(?: work| items)?|outstanding(?: work| items)?|"
     r"follow[- ]?ups?|to[- ]?dos?|open items|"
@@ -3680,7 +3687,7 @@ _LEFTOVER_LABEL_PAT = re.compile(
 # A label with no colon counts only as a heading or a whole bold line: a bare "Remaining" on a line
 # of its own is as likely a table caption as a section.
 _LEFTOVER_HEADING_PAT = re.compile(
-    r"^\s*(?:#{1,6}\s*|\*\*)(?:not (?:done|finished)(?: yet)?|not yet done|still to do|"
+    rf"^\s*(?:#{{1,6}}\s*|\*\*)(?:{_LEFTOVER_NOT}|still to do|"
     r"still open|left to do|leftovers?|remaining(?: work| items)?|outstanding(?: work| items)?|"
     r"follow[- ]?ups?|to[- ]?dos?|open items)(?:\*\*)?\s*$", re.I)
 _LIST_ITEM_PAT = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+(.*)$")

@@ -14365,6 +14365,30 @@ def main():
         check("...a '## Follow-ups' HEADING over a doable item is a leftovers section too",
               _end(sid="sess-left-head", msg="Shipped.\n\n## Follow-ups\n- rename the "
                    "flag").returncode == 2)
+        # THE LABEL NAMED ONLY TWO VERBS (wholesale-command-station, 2026-11-30): a closing
+        # "Not built yet:" over three items was allowed, because both patterns knew "not done" and
+        # "not finished" and nothing else. Built, shipped, implemented and wired say the same thing.
+        # Each shape gets its OWN session: a gate that blocks one session repeatedly stands down,
+        # so a shared id would read that stand-down as the pattern missing.
+        # One verb list now feeds BOTH patterns, so the heading cannot lag the label again — it
+        # already had: the heading lacked "not yet finished", which the label had.
+        _verb_shapes = [f"{pre}{v}{post}" for v in ("built", "shipped", "implemented", "wired")
+                        for pre, post in (("Not ", " yet:"), ("Not yet ", ":"))]
+        _verb_blocked = [s for s in _verb_shapes
+                         if _end(sid=f"sess-left-verb-{_verb_shapes.index(s)}", msg=f"Shipped.\n\n**{s}**\n- the bypass "
+                                 "log\n- the probe").returncode != 2]
+        check("each of built, shipped, implemented and wired, in both word orders, labels a "
+              "leftovers section that is BLOCKED (8 shapes; allowed: " + repr(_verb_blocked) + ")",
+              not _verb_blocked)
+        _vh = [h for h in ("## Not built yet", "## Not yet finished", "**Not wired**")
+               if _end(sid="sess-left-vhead-" + h.strip("#* ").replace(" ", "-"), msg=f"Shipped.\n\n{h}\n- the probe").returncode != 2]
+        check("...and as a HEADING with no colon too, including 'not yet finished', which the "
+              "heading pattern lacked while the label had it (allowed: " + repr(_vh) + ")",
+              not _vh)
+        check("...while an item under the new label that names its blocker still passes — the "
+              "wider label changes what is READ, not how each item answers",
+              _end(sid="sess-left-verb-ok", msg="Shipped.\n\nNot built yet: the probe, blocked "
+                   "on a second source.").returncode == 0)
         _attach_stop({"name": "announced-work", "command": "exit 0"})
         _ov = _end(sid="sess-announce-ov", msg=_next)
         _ov_status = gl(stp, "status", sid="sess-announce-ov").stdout

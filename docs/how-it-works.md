@@ -450,6 +450,46 @@ effects downstream of a call it allowed, a mutation hidden in an opaque blob or 
 handle, and any MCP call made where this hook is not installed. Silence from it is not evidence of
 safety.
 
+### The `gh` door — outward GitHub writes from the shell
+
+The same act the MCP guard gates can be done with `gh`: an issue comment, a PR merge, a POST through
+`gh api`. The write guard refuses those at COMMAND POSITION (not in prose: this project writes the
+phrase `gh issue comment` constantly) and opens each one with the same hatch, `authorize --path
+"gh issue comment"`. Reads (`list`, `view`, `checks`, `gh api` with no method) are free.
+
+**Every outward piece of a command is judged, not the first.** The reader used to stop at its first
+hit, so a grant for one comment carried whatever was chained behind it, a repo delete included. A
+command now runs only when every piece is covered, and a command needing several grants spends them
+all or none: spending the first piece's grant before finding the second has none would charge the
+human's words for a command that was then refused.
+
+**A standing allowance, scoped to a repo.** An owner agent's routine writes to its own repository
+cost a grant per session otherwise (showrunner counted 56 spends and 6 re-grants in one session, all
+to its own repo). `config.local.json → gh_standing_writes` names the repos and the verbs:
+
+```json
+"gh_standing_writes": {"SupposedlySam/showrunner": ["issue comment", "issue close", "pr create", "api"]}
+```
+
+A verb is `"<noun> <verb>"` as gh spells it, or `"api"` for `gh api` with POST, PUT or PATCH. It
+covers a write only when the repo is READ, in gh's own order: `--repo`/`-R`, then `GH_REPO`, then a
+`repos/<owner>/<name>/` endpoint for `gh api`, then the directory's remote (the one `gh repo
+set-default` marked, else the only GitHub remote). Anything less certain is an unknown and falls
+through to the hatch: a `cd` earlier in the command, two GitHub remotes and no default, a `graphql`
+endpoint. It is scoped to a repo because the grant a human gives is about a repo; trusting the
+github MCP server instead would have widened it to every repo the account can reach.
+
+Never standing, as `mcp_standing_writes` never takes an irreversible verb: `delete` and `transfer`,
+every `repo`, `release` and `gist` verb (a gist belongs to no repo), and `gh api -X DELETE`. A key
+with any invalid part (one of those, a glob, a verb gh does not have) is **refused whole**, and
+`status` says so, because a policy honoured in part is worse than one refused: the half that silently
+did nothing is the half somebody relied on. Each standing write is logged as `standing_gh_write`,
+with the repo, the grant and how the repo was read. The key is a nested object, so a later config
+layer replaces one repo's list rather than adding to it.
+
+What it cannot see: a `gh` call nested in an interpreter argument (`bash -c`), and a repo `gh`
+resolves differently from this reading. The reading follows gh's documented order; it does not ask gh.
+
 ### The shell gate — checks on a Bash command, hosted by `limitgate`
 
 Some Bash commands are wrong in a way their text shows before they run. The shell gate holds those

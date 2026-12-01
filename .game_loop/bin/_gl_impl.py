@@ -2981,6 +2981,268 @@ def guard_retry(state_dir, log_f, check, command, t_now, sid=""):
     return "override" if repeat else "block"
 
 
+# ── outward `gh` writes: what a command does in the world, and which repo it does it to ──────────
+#
+# ONE READER FOR THE WRITE GUARD'S `gh` DOOR (section 1b of guard-writes-impl.sh), where it used to be
+# an inline heredoc. It moved here for two reasons, both measured on 2026-12-01:
+#
+#   1. THE DOOR JUDGED ONLY THE FIRST VERB. The inline reader stopped at the first outward `gh` piece,
+#      so with a grant for `gh issue comment` in hand, `gh issue comment 1 -b x && gh repo delete o/r
+#      --yes` passed whole: the comment's grant was spent and the delete was never looked at. A grant
+#      to run 500 times (showrunner's, the same day) made that an open door for the whole session.
+#      Every outward piece is now returned, and the guard requires every one to be covered.
+#
+#   2. A STANDING ALLOWANCE NEEDS THE REPO. showrunner asked for a config key so an owner's routine
+#      writes to its OWN repo stop costing a human authorization every session (56 spends and 6
+#      re-grants in one session, all to SupposedlySam/showrunner). Jonah's words: "you should set up a
+#      standing authorization for the commands you use to do your jobb". The grant he gave covers his
+#      repo, so the allowance must be scoped to a repo, and that needs the target read from the
+#      command, which a shell heredoc was the wrong place to grow.
+#
+# `mcp_standing_writes` was the obvious alternative and was REJECTED for this: it is scoped to a
+# tool, never a repo, so moving these writes to the MCP door would have widened Jonah's grant from
+# one repository to every repository the account can reach.
+
+# noun -> verbs that are OUTWARD and irreversible: other people see them, under the account owner's
+# name. Reads (list, view, status, diff, checks) are deliberately absent.
+GH_OUTWARD = {
+    "issue":   frozenset({"comment", "create", "close", "reopen", "edit", "delete", "transfer",
+                          "pin", "lock"}),
+    "pr":      frozenset({"comment", "create", "close", "reopen", "edit", "merge", "review",
+                          "ready"}),
+    "release": frozenset({"create", "delete", "edit", "upload"}),
+    "repo":    frozenset({"create", "delete", "edit", "archive", "rename"}),
+    "gist":    frozenset({"create", "delete", "edit"}),
+}
+# What config can NEVER pre-approve, as `mcp_standing_writes` never takes an irreversible verb:
+# deleting or transferring what other people rely on, every repo- and release-level act, and a gist
+# (which belongs to no repo, so a repo scope cannot cover it). `gh api -X DELETE` is the same delete.
+GH_STANDING_NEVER_NOUNS = frozenset({"repo", "release", "gist"})
+GH_STANDING_NEVER_VERBS = frozenset({"delete", "transfer"})
+_GH_API_MUTATING = re.compile(r"(?:^|\s)(?:-X|--method)(?:\s+|=)(POST|PUT|PATCH|DELETE)\b", re.I)
+# `gh api` flags that take a value, so the value is not mistaken for the endpoint.
+_GH_API_VALUE_FLAGS = frozenset({"-X", "--method", "-F", "--field", "-f", "--raw-field", "-H",
+                                 "--header", "--input", "-q", "--jq", "-t", "--template",
+                                 "--hostname", "--cache", "-p", "--preview"})
+_GH_REPO_NAME = re.compile(r"^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$")
+_GH_ENV_ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
+
+
+def _gh_repo_slug(text):
+    """"owner/name", lowercased, from anything gh or git accepts as a repo, or None. Only github.com
+    counts: a repo key in config names a GitHub repository, and an Enterprise host's "o/n" is a
+    different repository that happens to share the spelling."""
+    t = (text or "").strip()
+    m = re.match(r"^(?:https?://|ssh://)?(?:[^@/]+@)?github\.com[/:](.+)$", t)
+    if m:
+        t = m.group(1)
+    elif re.match(r"^[a-z]+://|^[^/]+@", t) or t.count("/") > 1:
+        return None       # another host, or a path deeper than owner/name
+    t = re.sub(r"\.git$", "", t.rstrip("/"))
+    return t.lower() if _GH_REPO_NAME.match(t) else None
+
+
+def _gh_cwd_repo(cwd):
+    """(slug, why) for the repo a bare `gh` in `cwd` acts on, by the same order gh uses: the remote
+    `gh repo set-default` marked (git config remote.<r>.gh-resolved), else the one GitHub remote.
+    Two GitHub remotes and no default is None: gh would ask, and a guess here is a guess about
+    whose repository is written to."""
+    try:
+        r = subprocess.run(["git", "-C", cwd, "config", "--get-regexp", r"^remote\..*\.(url|gh-resolved)$"],
+                           capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None, "git could not be run in " + cwd
+    urls, resolved = {}, []
+    for ln in r.stdout.splitlines():
+        key, _, val = ln.partition(" ")
+        name = key[len("remote."):].rsplit(".", 1)[0]
+        if key.endswith(".url"):
+            urls[name] = val
+        elif val.strip():       # gh writes "base"; older gh wrote the owner/name itself
+            resolved.append(name)
+    if resolved:
+        slug = _gh_repo_slug(urls.get(resolved[0], ""))
+        return (slug, "gh's set-default remote '%s'" % resolved[0]) if slug else \
+               (None, "gh's set-default remote '%s' is not a github.com repo" % resolved[0])
+    slugs = sorted({s for s in (_gh_repo_slug(u) for u in urls.values()) if s})
+    if len(slugs) == 1:
+        return slugs[0], "the only GitHub remote of " + cwd
+    if not slugs:
+        return None, "no GitHub remote in " + cwd
+    return None, "%d GitHub remotes in %s and no gh set-default" % (len(slugs), cwd)
+
+
+def _gh_api_endpoint(argv):
+    """The endpoint of a `gh api` argv: its first operand, the values of value-taking flags skipped."""
+    i = 2
+    while i < len(argv):
+        a = argv[i]
+        if a in _GH_API_VALUE_FLAGS:
+            i += 2
+        elif a.startswith("-"):
+            i += 1
+        else:
+            return a
+    return None
+
+
+def _gh_target(argv, noun, assigns, env, cwd, moved):
+    """(repo, why) for one outward gh piece, in gh's own order of precedence. `repo` is None
+    whenever the target cannot be read with certainty, and `why` then says what stood in the way."""
+    # ANOTHER HOST IS ANOTHER REPOSITORY. Config's "owner/name" means github.com, and an Enterprise
+    # host's repo of the same spelling belongs to somebody else entirely.
+    host = assigns.get("GH_HOST", env.get("GH_HOST"))
+    for i, a in enumerate(argv):
+        if a == "--hostname" and i + 1 < len(argv):
+            host = argv[i + 1]
+        elif a.startswith("--hostname="):
+            host = a.split("=", 1)[1]
+    if host and host.strip().lower() != "github.com":
+        return None, "the host %s is not github.com" % host
+    if noun == "api":
+        endpoint = _gh_api_endpoint(argv)
+        m = re.match(r"^/?repos/([^/]+)/([^/?]+)(?:[/?]|$)", endpoint or "")
+        if not m:
+            return None, "the endpoint %s is not under repos/<owner>/<name>/" % (endpoint or "(none)")
+        if "{" not in m.group(0):
+            repo = _gh_repo_slug("%s/%s" % m.groups())
+            return (repo, "the endpoint " + endpoint) if repo else \
+                   (None, "the endpoint %s names no github.com repo" % endpoint)
+        # {owner}/{repo}: gh fills the placeholders from GH_REPO, else from the cwd's repo, as below.
+    else:
+        for i, a in enumerate(argv[2:], 2):
+            if a in ("-R", "--repo"):
+                val = argv[i + 1] if i + 1 < len(argv) else ""
+            elif a.startswith("--repo="):
+                val = a.split("=", 1)[1]
+            elif a.startswith("-R") and not a.startswith("--"):
+                val = a[2:]
+            else:
+                continue
+            repo = _gh_repo_slug(val)
+            return (repo, "--repo " + val) if repo else \
+                   (None, "--repo %r is not a github.com owner/name" % val)
+    gh_repo = assigns.get("GH_REPO", env.get("GH_REPO"))
+    if gh_repo:
+        repo = _gh_repo_slug(gh_repo)
+        return (repo, "GH_REPO=" + gh_repo) if repo else \
+               (None, "GH_REPO=%s is not a github.com owner/name" % gh_repo)
+    if moved:
+        return None, "a cd earlier in the command leaves the directory gh runs in unknown"
+    return _gh_cwd_repo(cwd)
+
+
+def gh_outward_writes(command, cwd, env=None):
+    """Every outward `gh` write at command position in `command`, in order. Pure apart from asking
+    git which remote `cwd` has, and only when the command names no repo itself.
+
+    Each is {"act", "noun", "verb", "method", "repo", "repo_why"}. `act` is the name a hatch grant
+    carries ("gh issue comment", "gh api (mutating method)"); `repo` is "owner/name" or None, and
+    `repo_why` says how it was read, or why it could not be. Read in gh's own order: --repo/-R, then
+    GH_REPO (on the command, then in the environment), then the repo the cwd resolves to. A `cd`
+    anywhere before the piece leaves the cwd unknown, so that last step is not taken."""
+    env = os.environ if env is None else env
+    out = []
+    moved = False
+    for piece in re.split(r"(?:\|\||&&|[;|&\n])", command or ""):
+        try:
+            argv = shlex.split(piece)
+        except ValueError:
+            argv = piece.split()
+        assigns = {}
+        while argv and _GH_ENV_ASSIGN.match(argv[0]):
+            k, v = _GH_ENV_ASSIGN.match(argv[0]).groups()
+            assigns[k] = v
+            argv = argv[1:]
+        if argv and os.path.basename(argv[0]) in ("cd", "pushd", "popd"):
+            moved = True
+            continue
+        if len(argv) < 2 or os.path.basename(argv[0]) != "gh":
+            continue
+        noun = argv[1]
+        verb = argv[2] if len(argv) > 2 else ""
+        method = None
+        if noun == "api":
+            mm = _GH_API_MUTATING.search(piece)
+            if not mm:
+                continue
+            method = mm.group(1).upper()
+            act = "gh api (mutating method)"
+        elif verb in GH_OUTWARD.get(noun, ()):
+            act = "gh %s %s" % (noun, verb)
+        else:
+            continue
+        repo, why = _gh_target(argv, noun, assigns, env, cwd, moved)
+        out.append({"act": act, "noun": noun, "verb": verb, "method": method,
+                    "repo": repo, "repo_why": why})
+    return out
+
+
+def gh_standing_policy(cfg):
+    """(policy, errors) for config's `gh_standing_writes`: {"owner/name": {grant, ...}}, lowercased.
+
+    A grant is "<noun> <verb>" from GH_OUTWARD, or "api" for `gh api` with POST, PUT or PATCH on that
+    repo's endpoints. ANY invalid part rejects the WHOLE key, so errors is non-empty and policy is
+    {}: a policy honoured in part is worse than one refused, because the half that silently did
+    nothing is the half somebody relied on. Refused means the session hatch, as before the key
+    existed, never "allowed". Never grantable: GH_STANDING_NEVER_NOUNS, GH_STANDING_NEVER_VERBS,
+    and DELETE through `gh api`."""
+    raw = cfg.get("gh_standing_writes") if isinstance(cfg, dict) else None
+    if raw is None:
+        return {}, []
+    if not isinstance(raw, dict):
+        return {}, ["gh_standing_writes must be an object of \"owner/name\": [grants]"]
+    policy, errors = {}, []
+    for repo, grants in raw.items():
+        if not isinstance(repo, str) or not _GH_REPO_NAME.match(repo):
+            errors.append("%r is not an exact owner/name (no globs, no hosts)" % (repo,))
+            continue
+        if not isinstance(grants, list) or not grants:
+            errors.append("%s: grants must be a non-empty list" % repo)
+            continue
+        ok = set()
+        for g in grants:
+            words = str(g).split() if isinstance(g, str) else []
+            if words == ["api"]:
+                ok.add("api")
+                continue
+            if len(words) != 2 or words[1] not in GH_OUTWARD.get(words[0], ()):
+                errors.append("%s: %r is not an outward gh verb (\"issue comment\", \"pr create\", "
+                              "\"api\", ...)" % (repo, g))
+            elif words[0] in GH_STANDING_NEVER_NOUNS or words[1] in GH_STANDING_NEVER_VERBS:
+                errors.append("%s: %r is never standing: it needs a human each time" % (repo, g))
+            else:
+                ok.add(" ".join(words))
+        policy[repo.lower()] = ok
+    return ({}, errors) if errors else (policy, [])
+
+
+def gh_standing_grant(write, policy):
+    """The grant in `policy` that covers this one write from gh_outward_writes, or None."""
+    if not write.get("repo"):
+        return None
+    grants = policy.get(write["repo"], ())
+    if write["noun"] == "api":
+        return "api" if "api" in grants and write.get("method") in ("POST", "PUT", "PATCH") else None
+    key = "%s %s" % (write["noun"], write["verb"])
+    if write["noun"] in GH_STANDING_NEVER_NOUNS or write["verb"] in GH_STANDING_NEVER_VERBS:
+        return None
+    return key if key in grants else None
+
+
+def gh_door(command, cwd, cfg, env=None):
+    """The write guard's whole `gh` verdict, as JSON-able data: {"writes": [...], "standing": bool,
+    "policy_errors": [...]}. Each write carries "grant" (the standing grant covering it, or None).
+    `standing` is True only when there is at least one write and EVERY write is covered: one
+    uncovered piece sends the whole command to the hatch, where each piece must find its own grant."""
+    writes = gh_outward_writes(command, cwd, env)
+    policy, errors = gh_standing_policy(cfg)
+    for w in writes:
+        w["grant"] = gh_standing_grant(w, policy)
+    return {"writes": writes, "standing": bool(writes) and all(w["grant"] for w in writes),
+            "policy_errors": errors}
+
+
 # ── interpreter writes: the files inline code writes, read in that code's own grammar ────────────
 #
 # THE BLIND SPOT THE WRITE GUARD STATED, CLOSED FOR THE SHAPES AGENTS ACTUALLY TYPE. guard-writes'
@@ -6871,6 +7133,19 @@ def _standing_remedy(real):
         return ['  .game_loop/config.local.json → "mcp_trusted_servers": ["%s"]   (the whole server)'
                 % server,
                 '  or                           → "mcp_standing_writes": ["%s"]   (this tool only)' % base,
+                "  That file is site wiring, so it takes the human's words once:",
+                "    game_loop authorize --path .game_loop/config.local.json --reason \"<their words>\""]
+    words = base.split()
+    if words[:1] == ["gh"] and len(words) >= 2:
+        # A `gh` write HAS a standing allowance since 2026-12-01, scoped to a repo. This branch used
+        # to fall into the one below, which told the agent there was none and sent it to the MCP
+        # server instead: a door whose trust covers every repo the account can reach.
+        grant = "api" if words[1] == "api" else " ".join(words[1:3])
+        if words[1] in GH_STANDING_NEVER_NOUNS or (words[2:3] and words[2] in GH_STANDING_NEVER_VERBS):
+            return ["  %r is never standing: it needs a human each time." % base]
+        return ['  .game_loop/config.local.json → "gh_standing_writes": {"<owner>/<name>": ["%s"]}'
+                % grant,
+                "  (that repo only, and only when the command or the directory names it)",
                 "  That file is site wiring, so it takes the human's words once:",
                 "    game_loop authorize --path .game_loop/config.local.json --reason \"<their words>\""]
     if named_hatch(real):
@@ -13197,6 +13472,10 @@ def coverage_report(s):
                  f"{len(cfg.get('allow_write_roots') or [])} configured allow_write_roots may be")
     lines.append("           written. Everything else is denied WITHOUT being named, so nothing "
                  "goes unprotected for")
+    lines.append("           want of remembering it. 'This repo' includes its LINKED WORKTREES — "
+                 "one project checked")
+    lines.append("           out twice is still one project (#47) — and nothing else that shares a "
+                 "parent directory.")
     _mw = str(cfg.get("mcp_writes") or "gated").strip().lower()
     if _mw == "disabled":
         lines.append("  mcp    : WRITES DISABLED — a mutating MCP call is refused outright and no "
@@ -13233,10 +13512,25 @@ def coverage_report(s):
                          "landing tier (merge,")
             lines.append("           publish, deploy, release, push) — those need the tool named "
                          "exactly (#57).")
-    lines.append("           want of remembering it. 'This repo' includes its LINKED WORKTREES — "
-                 "one project checked")
-    lines.append("           out twice is still one project (#47) — and nothing else that shares a "
-                 "parent directory.")
+    # THE gh DOOR'S STANDING POLICY, shown whether it took or was refused: a key that is set and
+    # refused whole reads exactly like one that took until a write is refused, so status says which.
+    if "gh_standing_writes" in cfg:
+        _gp, _ge = gh_standing_policy(cfg)
+        if _ge:
+            lines.append("  gh     : gh_standing_writes is SET AND REFUSED WHOLE — every outward gh "
+                         "write needs a hatch:")
+            for _e in _ge:
+                lines.append("           - " + _e)
+        else:
+            lines.append(f"  gh     : STANDING, no human needed, on {len(_gp)} repo(s):")
+            for _r, _g in sorted(_gp.items()):
+                lines.append(f"           {_r}: " + ", ".join(sorted(_g)))
+            lines.append("           Only when the repo is READ from the command (--repo, GH_REPO, "
+                         "a repos/<o>/<n>/ endpoint)")
+            lines.append("           or from the directory's one GitHub remote. Every other write, "
+                         "and delete, transfer,")
+            lines.append("           repo, release, gist and api DELETE always, needs a human's "
+                         "hatch.")
     extra = cfg.get("deploy_verbs") or []
     shown = ", ".join(DEPLOY_VERB_DEFAULTS[:2]) + f", +{len(DEPLOY_VERB_DEFAULTS) - 2} built-in"
     lines.append(f"  deploy : DENYLIST — {len(DEPLOY_VERB_DEFAULTS) + len(extra)} verb(s) blocked "

@@ -272,6 +272,8 @@ reduces the damage, it does not remove the class.
   of them — and that is now a REFUSAL at the write, not a sentence you are asked to honour. They
   are the project's policy, not yours. If a call you need is refused and the server is the project's
   own code, that is a config question for the human, not a reason to retry.
+  Outward `gh` writes from the shell take the same hatch (`authorize --path "gh issue comment"`),
+  every one in a command, not the first; a repo you own can stand them in `gh_standing_writes`.
 - **Writes outside this repo are denied — by a guard that reads your COMMAND TEXT, not your intent.**
   It sees the Write/Edit/NotebookEdit tools by name, every redirect form in the shell grammar that
   creates or truncates a file, and a NAMED set of write-capable verbs (`rm`, `mv`, `cp`, `tee`, `dd`,

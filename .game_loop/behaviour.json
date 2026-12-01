@@ -965,6 +965,15 @@
       "change": "The SessionStart context now ends with a tools index: one line per verb (`verb — purpose`), without hook verbs. A session in a linked worktree gets the worker index (17 verbs, about 1.6k characters); any other session gets the lead index (32 verbs, about 2.8k characters). It is printed on every source, compact included. The same list is `game_loop guide --index [--role worker|lead]`; `guide --json` gains a top-level \"index\": true and per-verb \"hook\" and \"roles\" fields.",
       "consequence": "Every session start and every compaction costs about 400 to 700 more tokens of context. In exchange, an agent that lost its habits in a compaction is shown the verbs it has. The opt-out is the existing one, \"session_start\": false in .game_loop/config.json, which turns off the whole entry point.",
       "why_it_qualifies": "an existing hook now costs more on every session. Jonah via wbot, 2026-11-19 (SupposedlySam/showrunner_code#138): agents drift back to default habits after a compaction instead of using the tools."
+    },
+    {
+      "seq": 104,
+      "sha": "(this commit)",
+      "notice": true,
+      "verb": "write guard: outward gh writes",
+      "change": "The write guard now judges EVERY outward gh write in a command, where it stopped at the first one. Each must be covered, by a human's authorize grant or by the new config key gh_standing_writes: {\"owner/name\": [\"issue comment\", \"pr create\", \"api\", ...]} in .game_loop/config.local.json. A standing write is allowed only when its repo is read from the command (--repo/-R, GH_REPO, a repos/<owner>/<name>/ endpoint of gh api) or from the directory's one GitHub remote, and is logged as standing_gh_write. delete, transfer, every repo, release and gist verb, and gh api DELETE are never standing. An invalid entry refuses the whole key. A command needing several grants spends them all or none.",
+      "consequence": "NEWLY REFUSED: a command that chains a second outward gh write behind one you hold a grant for (a comment, then a merge), which used to pass on the first write's grant. Grant each, or split the command. NEWLY POSSIBLE: routine writes to a repo you own stop costing a grant per session once a human approves the config key; `game_loop status` shows the policy, or that it was refused and why.",
+      "why_it_qualifies": "commands that passed are now refused, and a new standing allowance exists. showrunner, 2026-12-01: 56 gh spends and 6 re-grants in one session, all to its own repo; the first-hit hole was found while reading the door for that request."
     }
   ],
   "schema": 1

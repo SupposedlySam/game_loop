@@ -465,6 +465,7 @@ Everything lives in `.game_loop/config.json`. It ships with sane defaults and co
 | `mcp_writes` | `"gated"` (default: a mutating MCP call is refused, and you may open it once with `authorize`) or `"disabled"` (refused outright, no hatch offered). |
 | `mcp_trusted_servers` | Whole servers your project OWNS. Every call to them is allowed, destructive included — the widest door here. See below. |
 | `mcp_standing_writes` | A narrow set of MCP writes that need no human, in either of two grains — an exact `mcp__server__tool`, or a whole-server `mcp__server__` prefix. See below. |
+| `gh_standing_writes` | Outward `gh` writes that need no human, per repo: `{"owner/name": ["issue comment", "pr create", "api", ...]}`. Covers a write only when its repo is read from the command (`--repo`, `GH_REPO`, a `repos/<o>/<n>/` endpoint) or the directory's one GitHub remote. `delete`, `transfer`, `repo`, `release`, `gist` and `gh api -X DELETE` are never standing; any invalid entry refuses the whole key. See `docs/how-it-works.md`. |
 | `mcp_read_only_tools` | Teaches the MCP guard which *ambiguous* tools of a server you trust are read-only. It can only resolve ambiguity — never silence a mutating verb or a mutating argument. |
 | `watchdog` | Ring timing, ring cap, and `waiting_probe`. |
 | `upstream_review_every` | How many hardened learnings accumulate before `stepback` asks whether any were about the tool rather than this repo. Default 6. |

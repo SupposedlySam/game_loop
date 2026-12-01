@@ -2642,7 +2642,38 @@ MUTANTS += [
 ]
 
 
+# THE gh DOOR'S READERS (2026-12-01): every outward gh piece of a command, the repo each targets,
+# and the standing grant that covers it. Floors owed by the next sweep, not guessed.
+MUTANTS += [
+    ("gh_outward_writes -> no command has an outward gh write: the door is open",
+     ".game_loop/bin/_gl_impl.py::gh_outward_writes", "    return []\n",
+     ["refuses an issue comment at command position", "a comment grant does NOT carry a repo delete"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
+    ("_gh_target -> no gh write's repo can be read",
+     ".game_loop/bin/_gl_impl.py::_gh_target", '    return None, "neutered"\n',
+     ["gh_standing_writes allows a named write", "from a repos/<owner>/<name>/ endpoint"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
+    ("_gh_repo_slug -> nothing spells a github.com repo",
+     ".game_loop/bin/_gl_impl.py::_gh_repo_slug", "    return None\n",
+     ["gh_standing_writes allows a named write", "from the cwd's one GitHub remote"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
+    ("_gh_cwd_repo -> no directory resolves to a repo",
+     ".game_loop/bin/_gl_impl.py::_gh_cwd_repo", '    return None, "neutered"\n',
+     ["from the cwd's one GitHub remote"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
+    ("_gh_api_endpoint -> no gh api call names an endpoint",
+     ".game_loop/bin/_gl_impl.py::_gh_api_endpoint", "    return None\n",
+     ["from a repos/<owner>/<name>/ endpoint"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
+    ("gh_standing_grant -> no standing grant ever covers a write",
+     ".game_loop/bin/_gl_impl.py::gh_standing_grant", "    return None\n",
+     ["gh_standing_writes allows a named write", "LOGS it like a spend"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
+]
+
 NOT_SWEPT = {
+    "test/run.py::_log_kinds": "a suite helper: it reads the sandbox log's records of one kind for "
+        "the gh door section; neutering it would test the test rather than the door.",
     "test/run.py::_pv_kinds": "a suite helper: it reads the sandbox log's record kinds for the "
         "shell-gate section, and neutering it would test the test rather than the gate.",
     ".game_loop/bin/watchdog::_g": "a CLOSURE inside phase_head_facts, not a module-level producer: it cannot be neutered independently of its only caller, and sweeping that caller sweeps it. Named here rather than left silent, which is what this file refuses.",

@@ -2051,6 +2051,118 @@ def main():
               "double-quoted shell string, where a backtick would run as command substitution, and "
               "the first draft of this very hint did exactly that",
               "command not found" not in _ghmsg and "$(" not in _ghmsg)
+
+        # EVERY OUTWARD PIECE, NOT THE FIRST (2026-12-01). The reader stopped at its first hit, so
+        # a grant for one comment carried whatever was chained behind it — measured with a repo
+        # delete. showrunner held a 500-use comment grant that day, which made it a standing door.
+        print("write guard (every outward gh piece is judged, and gh_standing_writes, 2026-12-01):")
+        _rep = gl(wgproj, "authorize", "--path", "gh issue comment",
+                  "--reason", "the human said to, in these words", GAME_LOOP_SESSION="")
+        check("a repeat gh grant's refusal names the STANDING remedy that now exists, "
+              "gh_standing_writes, rather than saying there is none",
+              _rep.returncode != 0 and "gh_standing_writes" in (_rep.stdout + _rep.stderr))
+        gl(wgproj, "authorize", "--path", "gh issue comment", "--again", "test fixture",
+           "--reason", "the human said to, in these words", GAME_LOOP_SESSION="")
+        _chain = guard(wgproj, {"tool_name": "Bash", "tool_input": {"command":
+                       "gh issue comment 1 -b x && gh repo delete o/r --yes"}})
+        check("a comment grant does NOT carry a repo delete chained behind the comment — the "
+              "reader used to stop at the first outward piece, so the delete was never looked at",
+              denied(_chain) and "gh repo delete" in _chain.stdout)
+        check("...and the refused command SPENT NOTHING: the comment grant is still there for the "
+              "comment alone, because a hatch is spent all or nothing across a command's writes",
+              allowed(wgproj, {"tool_name": "Bash", "tool_input": {
+                  "command": "gh issue comment 1 -b x"}}))
+        gl(wgproj, "authorize", "--path", "gh issue", "--uses", "2", "--again", "test fixture",
+           "--reason", "the human said to, in these words", GAME_LOOP_SESSION="")
+        check("...and one grant with two uses covers two writes in one command (the positive "
+              "control: all-or-nothing must not mean one-per-command)",
+              allowed(wgproj, {"tool_name": "Bash", "tool_input": {
+                  "command": "gh issue comment 1 -b x; gh issue close 1"}}))
+
+        _cl = os.path.join(wgproj, ".game_loop", "config.local.json")
+        _cl_before = open(_cl).read() if os.path.exists(_cl) else None
+        _ghrepo = tempfile.mkdtemp(prefix="gameloop-ghrepo-")
+        subprocess.run(["git", "init", "-q", _ghrepo], capture_output=True)
+        subprocess.run(["git", "-C", _ghrepo, "remote", "add", "origin",
+                        "git@github.com:Own/Mine.git"], capture_output=True)
+
+        def _standing(policy):
+            with open(_cl, "w") as f:
+                json.dump({"gh_standing_writes": policy}, f)
+
+        def _gh(cmd, cwd=None):
+            p = {"tool_name": "Bash", "tool_input": {"command": cmd}}
+            if cwd:
+                p["cwd"] = cwd
+            return guard(wgproj, p)
+
+        def _log_kinds(kind):
+            try:
+                with open(os.path.join(wgproj, ".game_loop", "log.jsonl")) as f:
+                    return [json.loads(l) for l in f if '"%s"' % kind in l]
+            except OSError:
+                return []
+
+        try:
+            _standing({"Own/Mine": ["issue comment", "issue close", "api"]})
+            _n0 = len(_log_kinds("standing_gh_write"))
+            check("gh_standing_writes allows a named write to the named repo, read from --repo",
+                  allowed(wgproj, {"tool_name": "Bash", "tool_input": {
+                      "command": "gh issue comment 5 -R own/mine -b x"}}))
+            _recs = _log_kinds("standing_gh_write")[_n0:]
+            check("...and LOGS it like a spend, naming the repo and the grant: 'allowed by "
+                  "standing policy' and 'never ran' must stay distinguishable afterwards",
+                  len(_recs) == 1 and _recs[0].get("repo") == "own/mine"
+                  and _recs[0].get("grant") == "issue comment")
+            check("...from the cwd's one GitHub remote when the command names no repo",
+                  not denied(_gh("gh issue close 5", cwd=_ghrepo)))
+            check("...from a repos/<owner>/<name>/ endpoint for a mutating gh api",
+                  not denied(_gh("gh api -X POST repos/Own/Mine/issues/5/comments -f body=x")))
+            _other = _gh("gh issue comment 5 -R someone/else -b x")
+            check("a write to ANOTHER repo is not covered — the grant names one repository, "
+                  "and the refusal says which repo it read and how",
+                  denied(_other) and "someone/else" in _other.stdout
+                  and "NOT COVERED" in _other.stdout)
+            check("a verb the policy does not list is not covered (gh issue edit)",
+                  denied(_gh("gh issue edit 5 -R own/mine --title t")))
+            _unk = _gh("gh issue comment 5 -b x")
+            check("an UNREADABLE repo falls through to the hatch: no --repo, no GH_REPO and a "
+                  "cwd with no GitHub remote is an unknown, never 'the repo in the policy'",
+                  denied(_unk) and "no GitHub remote" in _unk.stdout)
+            check("...and so does a cd before the gh piece: the directory gh runs in is unknown",
+                  denied(_gh("cd /tmp && gh issue close 5", cwd=_ghrepo)))
+            check("an Enterprise host is another repository, even under the same owner/name",
+                  denied(_gh("GH_HOST=git.example.com gh issue comment 5 -R own/mine -b x")))
+            check("DELETE through gh api is never standing, even with \"api\" granted",
+                  denied(_gh("gh api -X DELETE repos/Own/Mine/issues/comments/1")))
+            check("a standing write chained with an uncovered one is refused WHOLE",
+                  denied(_gh("gh issue comment 5 -R own/mine -b x && "
+                             "gh pr merge 5 -R own/mine")))
+            _st = gl(wgproj, "status").stdout
+            check("status shows the standing gh policy, repo by repo",
+                  "STANDING, no human needed, on 1 repo(s)" in _st
+                  and "own/mine: api, issue close, issue comment" in _st)
+            _standing({"Own/Mine": ["issue comment", "repo delete"]})
+            _st = gl(wgproj, "status").stdout
+            check("...and says so when the key is set and REFUSED, which otherwise reads exactly "
+                  "like a policy that took until a write is refused",
+                  "SET AND REFUSED WHOLE" in _st and "repo delete" in _st)
+            _bad = _gh("gh issue comment 5 -R own/mine -b x")
+            check("a policy naming a never-standing verb is REFUSED WHOLE — the comment it also "
+                  "lists falls back to the hatch, and the refusal says the key was refused and why",
+                  denied(_bad) and "REFUSED WHOLE" in _bad.stdout
+                  and "repo delete" in _bad.stdout)
+            _standing({"Own/*": ["issue comment"]})
+            check("a glob repo key is refused: the scope is one exact repository",
+                  denied(_gh("gh issue comment 5 -R own/mine -b x")))
+        finally:
+            if _cl_before is None:
+                os.remove(_cl)
+            else:
+                with open(_cl, "w") as f:
+                    f.write(_cl_before)
+            shutil.rmtree(_ghrepo, ignore_errors=True)
+
         check("still denies a real redirect to a QUOTED out-of-repo target",
               denied(guard(wgproj, {"tool_name": "Bash", "tool_input": {
                   "command": 'echo x > "$HOME/gl_outside.txt"'}})))

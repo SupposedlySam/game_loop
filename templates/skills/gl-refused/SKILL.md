@@ -70,6 +70,15 @@ read-only call instead; ask the human to authorize; or, if this project has a st
 grant for that exact tool, it belongs in config (`mcp_standing_writes`) as a decision on the record —
 not invented mid-run.
 
+## `BLOCKED: outward GitHub write at command position`
+
+A `gh` write other people see (an issue or PR verb, `gh api` with a mutating method). Every such
+write in the command must be covered, not only the first; the refusal lists each one, the repo it
+read, and how. Options: ask the human to authorize it (`authorize --path "gh issue comment"`, in its
+own call); or, for routine writes to a repo this project owns, a human may approve
+`gh_standing_writes` in `.game_loop/config.local.json`. A write whose repo the refusal calls unknown
+is not covered by that key: name it with `--repo owner/name`.
+
 ## A refused `git commit`
 
 Two different gates wear this coat. Read which:

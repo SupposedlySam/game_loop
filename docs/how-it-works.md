@@ -1287,6 +1287,69 @@ form almost never transfers — *"our tap never wrote limits.json"* helps nobody
 pass is silence cannot distinguish satisfied from never-ran"* is the part that travels. Where a
 `harden` trigger is attached and `--general` is missing, the loop says so and hardens anyway.
 
+### reminders — `game_loop remind` and the `remindhook`
+
+A reminder is a pattern and a sentence. When the pattern appears in what the agent is looking at,
+the sentence is put in front of it. That covers the prompt (UserPromptSubmit), a tool call it is
+about to make (PreToolUse on Bash, Write, Edit, NotebookEdit and MCP tools), and a tool's output
+(PostToolUse on every tool). It is rung 5 of the ladder: shown at the moment, not remembered. It is
+weaker than anything that refuses.
+
+**Why it exists.** A consumer asked their agent to get an API token to a teammate. The agent offered
+AirDrop, then Signal, then a peer agent, while the repo had a secrets script for exactly this. The
+note saying so was in their docs. It was not read when it mattered, and the line that should have
+triggered it arrived through Bash output, so only PostToolUse could have seen it.
+
+**Each rule is held to its own examples.** `fires_on` and `silent_on` are required. A regex written
+from one incident misses the paraphrase and fires on the innocent use of the same word ("Signal the
+buyer that the deal is closing"). A rule whose examples fail is refused by `remind add`, skipped by
+`remind adopt`, and named as INACTIVE by the hook and by `remind list`. The other rules keep firing:
+one bad hand-edit does not silence the file. A `reminders.json` that will not parse is reported as
+unreadable, never read as "no reminders".
+
+**Once per matching line per session.** The same line seen again (a file re-read, a command re-run)
+is not news. A reminder that repeats on every tool call becomes wallpaper. Each firing is logged as
+`reminder_fired` with the rule, the hook and the matched span, and `remind list` counts them.
+
+**At Stop, only `block_stop` rules fire, and they block.** A Stop hook has no channel for context,
+so a reminder there either blocks or is never read. A rule with `stop` in its events must also be
+`block_stop`, and one marked `block_stop` must listen at `stop`. It blocks one turn-end per matching
+line, and never while `stop_hook_active` is set, because that turn-end is already the answer to a
+block.
+
+**Offers: tools bring their own.** A tool that knows how agents misuse it ships
+`game_loop.offer.json` at its root:
+
+```json
+{"offer": 1, "tool": "llm_chat", "version": "0.9",
+ "detect": [{"on_path": "llm_chat"}, {"exists": ".lamp/llm_chat"}],
+ "reminders": [{"name": "...", "match": "...", "say": "...", "fires_on": ["..."], "silent_on": ["..."]}]}
+```
+
+`remind discover` looks where tools actually land: `.lamp/<tool>/`, a dot-directory at the project
+root, and the checkout behind each executable on PATH (`bin/<tool>` → its parent). It also reads
+game_loop's own catalogue, `.game_loop/offers/*.offer.json`, for tools that ship no offer. A
+tool's own manifest beats the catalogue's entry for it. `--json` is the contract a setup tool reads:
+per offer, its rules and which are adopted, stale or missing.
+
+**Detection is declarative.** A probe is `{"on_path": name}` or `{"exists": path}`, and nothing in an
+offer is ever executed. Discovery walks past manifests in directories nobody chose to trust, so a
+`detect` that ran a command would run code from every one of them. A probe that cannot be evaluated
+is "unknown", never "absent".
+
+**Adoption is explicit and recorded.** `remind adopt <tool>` copies the rules into
+`.game_loop/reminders.json` as `<tool>/<rule>`, with `from` naming the tool, its version and where it
+was found (not an absolute path, so the file can be committed). When an offer changes upstream,
+`discover` marks the rule `CHANGED upstream` and a plain `adopt` keeps the project's copy, which may
+have been edited on purpose. `adopt --update` takes the offer's.
+
+**Session start names what is on offer.** `status` prints how many reminders are active and names
+each tool here with rules not yet adopted, and the command that adopts them. It skips the PATH walk,
+because status runs on every start: a tool found only through PATH appears in `remind discover`.
+
+What this does not do: it does not judge meaning, only text. A paraphrase the regex does not cover is
+silent, which is why the examples travel with the rule and the suite runs them.
+
 ### testing the triggers you write — `game_loop guardtest`
 
 The suite proves this tool's own guarantees. A consumer's attachments and hook scripts had nothing,

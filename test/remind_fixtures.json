@@ -1,0 +1,19 @@
+{
+  "_about": "The first `remind` rule, from a consumer's real incident (2026-12-02): asked to get an API token to a teammate's agent, the agent offered AirDrop, then Signal, then asked a peer, while the repo had a secrets script for exactly this. The second fires_on line was the actual trigger: a note read through Bash output, so only PostToolUse saw it. Names and tools are genericized; the shape of the pattern and every fixture's verdict are the consumer's, checked by them against all six.",
+  "name": "secret-handoff",
+  "match": "air\\s?drop|\\bsignal\\b|\\bimessage\\b|password[ -]manager|1password|bitwarden|lastpass|onetimesecret|privnote|\\bcourier\\b|\\b(send|give|get|hand|pass|share|move|transfer|deliver)\\b[^.\\n]{0,60}\\b(to|with)?\\b[^.\\n]{0,20}\\b(riley|casey)('s)?\\b|\\b(riley|casey)'s\\s+(bot|claude|mac|keychain)\\b",
+  "near": "(api[ -]?keys?|tokens?|keys?|passwords?|secrets?|credentials?|passphrases?)",
+  "window": 300,
+  "unless": "scripts/secrets",
+  "say": "Use scripts/secrets: pbpaste | scripts/secrets/send <name>; see scripts/secrets/README.md",
+  "fires_on": [
+    "Do not paste the token into Slack. Use iMessage or Signal straight to Riley, then delete.",
+    "Give me a way to send it to riley's bot. The token is on my clipboard.",
+    "how do I give Riley the API key? courier?"
+  ],
+  "silent_on": [
+    "Locked the token with scripts/secrets/send riley and posted it.",
+    "Sent the offer to Riley for review; the key point is price.",
+    "Signal the buyer that the deal is closing."
+  ]
+}

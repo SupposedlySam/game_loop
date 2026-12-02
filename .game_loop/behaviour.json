@@ -983,6 +983,15 @@
       "change": "With several live grants on the same path, MCP tool or named hatch, the guards now spend the NEWEST first, where they spent the oldest. `authorize --again` also lists the older grants it leaves live, with their reasons and uses left.",
       "consequence": "A write now spends the grant you recorded last, so log.jsonl attributes it to those words. An older live grant is NOT consumed by the next act; it stays armed until spent or `authorize --revoke`d. If you relied on an old multi-use grant draining before a new one, revoke it.",
       "why_it_qualifies": "the same call now spends a different grant, and the permanent record names a different reason. showrunner, 2026-12-01: a Write after `authorize --again` spent an older grant with another reason, and the log attributed the config change to the wrong words."
+    },
+    {
+      "seq": 106,
+      "sha": "(this commit)",
+      "notice": true,
+      "verb": "remind (new), remindhook (new hook on four events)",
+      "change": "New `game_loop remind` verb: add/list/rm/test a reminder (a regex plus a sentence, held to its own fires_on/silent_on examples), and `discover`/`adopt` reminders that installed tools offer in a game_loop.offer.json (or that game_loop's catalogue in .game_loop/offers/ offers for them). install.sh registers `game_loop remindhook` on UserPromptSubmit, PreToolUse (Bash|Write|Edit|NotebookEdit|mcp__.*), PostToolUse (all tools) and Stop. `status` names offers not yet adopted.",
+      "consequence": "Nothing fires until a project adds or adopts a reminder; with no .game_loop/reminders.json the hook exits at once. Re-run install.sh to get the four registrations (each is its own entry, so an upgrade adds them), then reload the session. Commit .game_loop/reminders.json if the team should share its reminders: it holds patterns and sentences, never a command. A rule marked block_stop blocks ONE turn-end per matching line per session.",
+      "why_it_qualifies": "a new hook runs on every prompt and tool call, and status prints a new line. A consumer, 2026-12-02: their agent offered AirDrop and Signal for a token handoff while the repo had a secrets script for it, and the note saying so was not read at that moment."
     }
   ],
   "schema": 1

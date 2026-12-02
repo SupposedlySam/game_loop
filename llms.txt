@@ -101,6 +101,8 @@ wrong, it is a line in `.game_loop/triggers.json` (this machine's) or
 rule is the team's: change it in a commit, or override it here with a same-named entry in
 `triggers.json`, which `status` reports.
 
+A line starting `REMINDER <name>` in your context is a **reminder** this project adopted: a pattern it matched in your prompt, a tool call or a tool's output, and the sentence the project wants you to read at that moment. Act on the sentence. A reminder marked block_stop refuses one turn-end; do what it says and end the turn again. `game_loop remind list` shows them, `remind test <name> --text ".."` tries a line, and `remind discover` / `remind adopt <tool>` pull in the reminders an installed tool offers (in its `game_loop.offer.json`). When `status` says reminders are on offer from a tool that is here, adopt them unless one is plainly wrong for this project. Write your own with `remind add <name> --match <regex> --say ".." --fires-on ".." --silent-on ".."`: both examples are required, and a rule that fails them is refused.
+
 The one game_loop ships is `stopcheck announced-work`. If it refuses you, your closing lines
 announced work and nothing after them handed the turn back. Do the work, or say what it is blocked
 on. A background task in flight counts as an honest wait only when your closing lines say the work

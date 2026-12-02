@@ -55,6 +55,7 @@ try:
     import flair  # decoration only; game_loop works identically without it
 except Exception:  # noqa: BLE001 — a missing/broken flair file must never break a real command
     flair = None
+import remind  # the reminder judgement: pure, small, and needed by a hook on every tool call
 
 
 class _LazyModule:
@@ -10792,6 +10793,301 @@ def cmd_sessionstart(s, a, payload):
         "additionalContext": "\n".join(parts)}}))
 
 
+# ---------------------------------------------------------------- remind
+#
+# REMINDERS, AND THE OFFERS TOOLS MAKE OF THEM. The judgement is remind.py (pure); this is the I/O:
+# the project's store, the hook that fires them, and the verbs that add, test, discover and adopt.
+#
+# REQUESTED BY A CONSUMER (2026-12-02) with a real incident: asked to get an API token to a
+# teammate's agent, their agent offered AirDrop, then Signal, then asked a peer, while the repo had
+# a secrets script for exactly this. The note saying so was in their docs and was not read at the
+# moment it mattered. The second half is Jonah's (2026-12-02): tools should bring their own
+# reminders, discoverable and adoptable, so a project that runs llm_chat or showrunner does not
+# have to rediscover each one's sharp edges from an incident of its own.
+REMINDERS_F = os.path.join(ROOT, "reminders.json")
+OFFER_CATALOGUE = os.path.join(CODE_ROOT, "offers")
+
+
+def _remind_store():
+    """(rules, problem). A store that exists and does not parse is a PROBLEM, never an empty list:
+    "no reminders" and "could not read the reminders" are opposite facts, and the hook that reads
+    this must say which one it is looking at."""
+    try:
+        with open(REMINDERS_F) as f:
+            doc = json.load(f)
+    except FileNotFoundError:
+        return [], None
+    except (OSError, ValueError) as e:
+        return [], f"{REMINDERS_F} cannot be read: {e}"
+    rules = doc.get("reminders") if isinstance(doc, dict) else None
+    if not isinstance(rules, list):
+        return [], f"{REMINDERS_F} has no \"reminders\" list"
+    return rules, None
+
+
+def _remind_save(rules):
+    tmp = REMINDERS_F + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({"reminders": rules}, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, REMINDERS_F)
+
+
+def _remind_compiled(rules):
+    """(compiled, broken) — a rule that no longer compiles or no longer passes its own examples is
+    named, and the others still fire. One hand-edit must not silence every reminder in the file."""
+    good, broken = [], []
+    for r in rules:
+        c, problems = remind.compile_rule(r)
+        if c is None:
+            broken.append(((r or {}).get("name") if isinstance(r, dict) else None, problems))
+        else:
+            good.append(c)
+    return good, broken
+
+
+def cmd_remindhook(s, a, payload):
+    """UserPromptSubmit / PreToolUse / PostToolUse / Stop entrypoint. Adds context; refuses
+    nothing, except that a `block_stop` rule blocks ONE turn-end (never while stop_hook_active,
+    which is Claude Code saying this turn-end is already the answer to a block)."""
+    hook = payload.get("hook_event_name") or ""
+    event = remind.HOOK_EVENT.get(hook)
+    rules, problem = _remind_store()
+    if event is None or (not rules and problem is None):
+        sys.exit(0)
+    compiled, broken = _remind_compiled(rules)
+    last = None
+    if event == "stop":
+        if payload.get("stop_hook_active"):
+            sys.exit(0)
+        last, _err = _last_assistant_text(payload)
+    text = remind.payload_text(event, payload, last)
+    fired = set(s.get("reminders_fired") or [])
+    fires = remind.due(compiled, event, text, fired)
+    if event == "stop":
+        fires = [(c, h) for c, h in fires if c["rule"].get("block_stop")]
+    notes = []
+    if problem or broken:
+        # SAID ONCE PER SESSION, like the fires: a broken store is news the first time.
+        key = "\x00broken\x00" + json.dumps([problem, broken], sort_keys=True, default=str)
+        if key not in fired:
+            fired.add(key)
+            notes.append("REMINDERS NOT ALL ACTIVE: " + "; ".join(
+                [problem] if problem else
+                ["%s: %s" % (n or "<unnamed>", " / ".join(p)) for n, p in broken]))
+    if not fires and not notes:
+        sys.exit(0)
+    for c, hit in fires:
+        fired.add(remind.fire_key(c["rule"]["name"], hit))
+        logline({"kind": "reminder_fired", "rule": c["rule"]["name"], "hook": hook,
+                 "span": hit["span"][:80], "from": (c["rule"].get("from") or {}).get("tool")})
+    s["reminders_fired"] = sorted(fired)[-500:]
+    save(s)
+    body = "\n".join(notes + ([remind.render(fires)] if fires else []))
+    if event == "stop":
+        if fires:
+            print(json.dumps({"decision": "block", "reason": body}))
+        sys.exit(0)
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": hook, "additionalContext": body}}))
+    sys.exit(0)
+
+
+def _remind_offers(include_path):
+    """[(offer, path, where)] after the tool's-own-wins pick, plus [(path, problems)] for offers
+    that did not parse. `include_path` adds checkouts behind executables on PATH: ~0.2s over ~2,000
+    entries, measured, so `discover` pays it and session start does not."""
+    dirs = os.environ.get("PATH", "").split(os.pathsep) if include_path else []
+    found, bad = [], []
+    for path, where in remind.candidate_paths(REPO_ROOT, dirs, OFFER_CATALOGUE, os.path.realpath,
+                                              os.path.isfile, os.listdir):
+        try:
+            with open(path) as f:
+                doc = json.load(f)
+        except (OSError, ValueError) as e:
+            bad.append((path, [f"cannot be read: {e}"]))
+            continue
+        offer, problems = remind.check_offer(doc)
+        if offer is None:
+            bad.append((path, problems))
+        else:
+            found.append((offer, path, where))
+    return remind.pick(found), bad
+
+
+def _remind_survey(include_path):
+    """One row per offer: what discover prints and what --json hands a setup tool."""
+    rules, _problem = _remind_store()
+    offers, bad = _remind_offers(include_path)
+    rows = []
+    for offer, path, where in offers:
+        adopted, stale, missing = remind.adoption(offer, rules)
+        checked = remind.offer_rules(offer)
+        rows.append({
+            "tool": offer["tool"], "version": offer.get("version"), "path": path, "where": where,
+            "detected": remind.probe(offer["detect"], REPO_ROOT, shutil.which, os.path.exists),
+            "rules": [{"name": q.get("name"), "say": q.get("say"), "ok": not p, "problems": p}
+                      for q, p in checked],
+            "adopted": adopted, "stale": stale, "missing": missing})
+    return rows, [{"path": p, "problems": pr} for p, pr in bad]
+
+
+def reminders_status_lines():
+    """What `status` (and so every session start) says about reminders: how many are active, which
+    are broken, and which offers from tools found HERE are not adopted yet. Without PATH, because
+    status runs on every session start and the PATH walk is the one slow part; `remind discover`
+    is where the full look lives, and this line says so when it has nothing to add."""
+    rules, problem = _remind_store()
+    offers, bad = _remind_offers(include_path=False)
+    lines = []
+    if problem:
+        lines.append(f"⚠ reminders: {problem} — NONE of them fire until it is fixed")
+    elif rules:
+        _good, broken = _remind_compiled(rules)
+        lines.append(f"reminders: {len(_good)} active" + (
+            f", {len(broken)} INACTIVE (`game_loop remind list` says why)" if broken else ""))
+    for offer, _path, _where in offers:
+        adopted, stale, missing = remind.adoption(offer, rules)
+        if remind.probe(offer["detect"], REPO_ROOT, shutil.which, os.path.exists) == "absent":
+            continue
+        if missing:
+            lines.append(f"reminders on offer from {offer['tool']}: {len(missing)} not adopted"
+                         f" → `game_loop remind discover`, then `game_loop remind adopt {offer['tool']}`")
+        if stale:
+            lines.append(f"reminders from {offer['tool']} CHANGED upstream: {len(stale)}"
+                         f" → `game_loop remind adopt {offer['tool']} --update` takes them")
+    for path, problems in bad:
+        lines.append(f"⚠ unreadable reminder offer {path}: " + "; ".join(problems))
+    return lines
+
+
+def cmd_remind(s, a):
+    act = a.action
+    rules, problem = _remind_store()
+    if problem and act in ("add", "rm", "adopt"):
+        die(f"{problem}. Fix or move it first: writing over it would discard rules nobody read.")
+    if act == "add":
+        rule = {"name": a.name, "match": a.match, "say": a.say,
+                "fires_on": a.fires_on or [], "silent_on": a.silent_on or []}
+        for k in ("near", "unless", "window"):
+            if getattr(a, k) is not None:
+                rule[k] = getattr(a, k)
+        if a.block_stop:
+            rule["block_stop"] = True
+        _c, problems = remind.compile_rule(rule)
+        if problems:
+            die("the rule was NOT added:\n  " + "\n  ".join(problems))
+        replaced = any(r.get("name") == a.name for r in rules)
+        rules = [r for r in rules if r.get("name") != a.name] + [rule]
+        _remind_save(rules)
+        logline({"kind": "reminder_added", "rule": a.name, "replaced": replaced})
+        print(f"{'replaced' if replaced else 'added'} reminder {a.name}: "
+              f"{len(rule['fires_on'])} example(s) fire, {len(rule['silent_on'])} stay silent")
+        return
+    if act == "rm":
+        if not any(r.get("name") == a.name for r in rules):
+            die(f"no reminder named {a.name}")
+        _remind_save([r for r in rules if r.get("name") != a.name])
+        logline({"kind": "reminder_removed", "rule": a.name})
+        print(f"removed reminder {a.name}")
+        return
+    if act == "test":
+        hold = [r for r in rules if r.get("name") == a.name]
+        if not hold:
+            die(f"no reminder named {a.name}")
+        c, problems = remind.compile_rule(hold[0])
+        if c is None:
+            die("the rule does not compile or fails its own examples:\n  " + "\n  ".join(problems))
+        hit = remind.judge(c, a.text or "")
+        print(f"FIRES on '{hit['span']}' in: {hit['line']}" if hit else "SILENT")
+        return
+    if act == "list":
+        if problem:
+            print("⚠ " + problem)
+        counts = {}
+        try:
+            for rec in recent_log_records(["reminder_fired"]):
+                counts[rec.get("rule")] = counts.get(rec.get("rule"), 0) + 1
+        except OSError as e:
+            counts = None     # UNKNOWN, printed as "?", never as zero fires
+            print(f"⚠ the log cannot be read ({e}): fire counts are UNKNOWN")
+        compiled, broken = _remind_compiled(rules)
+        for c in compiled:
+            r = c["rule"]
+            src = (r.get("from") or {}).get("tool")
+            print(f"  {r['name']:<32} fired {'?' if counts is None else counts.get(r['name'], 0):>3}x in {BYPASS_WINDOW_DAYS}d"
+                  f"{'  from ' + src if src else ''}{'  BLOCKS STOP' if r.get('block_stop') else ''}")
+            print(f"      {r['say']}")
+        for n, p in broken:
+            print(f"  ✗ {n or '<unnamed>'}: INACTIVE — " + " / ".join(p))
+        if not rules:
+            print("no reminders. `game_loop remind discover` lists what installed tools offer.")
+        return
+    if act == "discover":
+        rows, bad = _remind_survey(include_path=True)
+        if a.json:
+            print(json.dumps({"offers": rows, "unreadable": bad}, indent=2))
+            return
+        if not rows and not bad:
+            print("no tool here offers reminders (looked in .lamp/*, installed dot-directories,"
+                  " checkouts on PATH, and game_loop's catalogue).")
+        for r in rows:
+            print(f"{r['tool']} {r['version'] or ''}  [{r['detected']}]  via {r['where']}: {r['path']}")
+            for rule in r["rules"]:
+                standing = ("adopted" if rule["name"] in r["adopted"] else
+                            "CHANGED upstream" if rule["name"] in r["stale"] else
+                            "BROKEN" if not rule["ok"] else "on offer")
+                print(f"    {rule['name']:<34} {standing}")
+            if r["missing"] and r["detected"] != "absent":
+                print(f"    → game_loop remind adopt {r['tool']}")
+            if r["stale"]:
+                print(f"    → game_loop remind adopt {r['tool']} --update   (takes the changed rules)")
+        for b in bad:
+            print(f"✗ {b['path']}: " + "; ".join(b["problems"]))
+        return
+    if act == "adopt":
+        offers, _bad = _remind_offers(include_path=True)
+        hit = [o for o in offers if o[0]["tool"] == a.name]
+        if not hit:
+            die(f"no offer from a tool named {a.name}; `game_loop remind discover` lists them")
+        offer, _path, where = hit[0]
+        want = set(a.rule or [])
+        _adopted, stale, _missing = remind.adoption(offer, rules)
+        took, kept, same, skipped = [], [], [], []
+        for q, problems in remind.offer_rules(offer):
+            short = q["name"].split("/", 1)[-1]
+            if want and short not in want and q["name"] not in want:
+                continue
+            if problems:
+                skipped.append((q.get("name"), problems))
+                continue
+            if q["name"] in _adopted:
+                same.append(q["name"])      # held and identical: rewriting it would log a non-event
+                continue
+            if q["name"] in stale and not a.update:
+                kept.append(q["name"])
+                continue
+            # WHERE, NOT THE PATH: reminders.json is meant to be committed (it holds no command and
+            # no credential, only patterns and sentences), and an absolute path is one machine's.
+            q["from"]["where"] = where
+            rules = [r for r in rules if r.get("name") != q["name"]] + [q]
+            took.append(q["name"])
+        if took:
+            _remind_save(rules)
+            logline({"kind": "reminder_adopted", "tool": a.name, "rules": took,
+                     "version": offer.get("version"), "where": where})
+        for n in took:
+            print(f"adopted {n}")
+        for n in same:
+            print(f"unchanged {n}: already held, identical to the offer")
+        for n in kept:
+            print(f"kept {n}: the offer CHANGED it; yours is kept (--update takes the offer's)")
+        for n, p in skipped:
+            print(f"✗ {n}: NOT adopted, the offer's own examples fail — " + " / ".join(p))
+        if not took and not kept and not same and not skipped:
+            die(f"{a.name} offers no rule named " + ", ".join(sorted(want)))
+        return
+
+
 def session_start_warning():
     """Silent unless a session start SHOULD have been seen and was not (#48).
 
@@ -14979,6 +15275,7 @@ def cmd_status(s, a):
     if (w := hooks_live_warning()):
         out(w)
     out(*session_start_warning())
+    out(*reminders_status_lines())
     out(*installed_confidence_report())
     # THE MACHINE-WIDE LAYER IS REPORTED FIRST, and separately from the local one, because it is the
     # layer a reader is least likely to remember. A local override is a fact about the checkout they
@@ -15728,7 +16025,12 @@ PROSE_OPTS = ("--assert", "--learning", "--mechanism", "--general", "--reason", 
               # verbatim, and a shell that ate its quoting produces a probe that fails without the
               # marker — which reads as "something else broke it", the one outcome that looks like
               # an honest unknown rather than a mangled input.
-              "--fault")
+              "--fault",
+              # a reminder's sentence and its three regexes. The sentence names commands in
+              # backticks and a regex ends in $ — the two things a shell rewrites before argparse
+              # sees them, after which the rule is checked against its examples and stored as the
+              # shell left it. The file twin is the route no shell touches.
+              "--say", "--match", "--near", "--unless")
 
 # MEASURED, not chosen for roundness. Over the 130 prose values in this repo's log: p50 157, p75
 # 285, p95 632, max 1011. Both corrupted values were over 700. 400 sits above the p95 of every field
@@ -15938,6 +16240,12 @@ VERB_GUIDE = {
     "limitgate": ("PreToolUse entrypoint: the usage-limit handoff gate and the shell gate.",
                   "Never by hand; the PreToolUse hook runs it with the payload on stdin.",
                   "game_loop limitgate"),
+    "remindhook": ("Hook entrypoint: shows the reminders whose pattern appears; refuses nothing.",
+                   "Never by hand; UserPromptSubmit, PreToolUse, PostToolUse and Stop run it.",
+                   "game_loop remindhook"),
+    "remind": ("A sentence shown to the agent when a pattern appears; tools can offer their own.",
+               "When a mistake has a recognisable shape and a known right way. `discover` lists what installed tools offer.",
+               "game_loop remind discover"),
     "crongate": ("PreToolUse entrypoint: refuses a recurring CronCreate.",
                  "Never by hand; the PreToolUse hook runs it with the payload on stdin.",
                  "game_loop crongate"),
@@ -16003,9 +16311,9 @@ VERB_AUDIENCE = {
     "mandate": "lead", "confidence": "lead", "successor": "lead", "threads": "lead",
     "attribute": "lead", "contribute": "lead", "doorbell": "lead", "notify": "lead",
     "watchdog": "lead", "model": "lead", "self": "lead", "guardtest": "lead", "kinds": "lead",
-    "owned": "lead", "limitprobe": "lead",
+    "owned": "lead", "limitprobe": "lead", "remind": "worker",
     "stopgate": "hook", "limitgate": "hook", "crongate": "hook", "statusline": "hook",
-    "sessionstart": "hook", "readcheck": "hook", "stopcheck": "hook",
+    "sessionstart": "hook", "readcheck": "hook", "stopcheck": "hook", "remindhook": "hook",
 }
 
 
@@ -16361,6 +16669,22 @@ def build_parser():
     sub.add_parser("stopgate")    # Stop-hook entrypoint; not for humans
     sub.add_parser("limitgate")   # PreToolUse entrypoint (usage-limit handoff gate); not for humans
     sub.add_parser("crongate")    # PreToolUse entrypoint (recurring CronCreate refusal); not for humans
+    sub.add_parser("remindhook")  # UserPromptSubmit/PreToolUse/PostToolUse/Stop: fire reminders; not for humans
+    rmd = sub.add_parser("remind")  # a sentence shown when a pattern appears; tools offer their own
+    rmd.add_argument("action", choices=["add", "list", "rm", "test", "discover", "adopt"])
+    rmd.add_argument("name", nargs="?", help="the rule (add/rm/test) or the tool (adopt)")
+    rmd.add_argument("--match", help="add: the regex that fires it (case-insensitive)")
+    rmd.add_argument("--near", help="add: a regex that must also appear within --window of the match")
+    rmd.add_argument("--window", type=int, help="add: characters either side of the match for --near")
+    rmd.add_argument("--unless", help="add: a regex anywhere in the text that passes it (the right way)")
+    rmd.add_argument("--say", help="add: the sentence the agent is shown")
+    rmd.add_argument("--block-stop", action="store_true", help="add: also block ONE turn-end that matches")
+    rmd.add_argument("--fires-on", action="append", help="add: a text it must fire on (repeat)")
+    rmd.add_argument("--silent-on", action="append", help="add: a text it must stay silent on (repeat)")
+    rmd.add_argument("--text", help="test: the text to judge")
+    rmd.add_argument("--rule", action="append", help="adopt: only this rule of the tool's (repeat)")
+    rmd.add_argument("--update", action="store_true", help="adopt: replace rules already held with the offer's")
+    rmd.add_argument("--json", action="store_true", help="discover: the survey as JSON, for setup tools")
     sub.add_parser("statusline")  # statusline entrypoint (limits tap + one-row render); not for humans
     sub.add_parser("sessionstart")  # SessionStart entrypoint (also after compaction); not for humans
     sub.add_parser("readcheck")   # the write guard's require_read check; not for humans
@@ -16426,7 +16750,7 @@ def main():
         cmd_guide(p, a)
         return
     if a.cmd in ("stopgate", "limitgate", "crongate", "statusline", "sessionstart",
-                 "stopcheck", "readcheck"):
+                 "stopcheck", "readcheck", "remindhook"):
         # The hook payload is the authoritative session source — the env is a fallback for harnesses
         # that deliver payloads without a session_id. Parsed BEFORE load(): it decides whose state.
         try:
@@ -16448,7 +16772,7 @@ def main():
         {"stopgate": cmd_stopgate, "limitgate": cmd_limitgate, "crongate": cmd_crongate,
          "statusline": cmd_statusline,
          "sessionstart": cmd_sessionstart, "stopcheck": cmd_stopcheck,
-         "readcheck": cmd_readcheck}[a.cmd](load(), a, payload)
+         "readcheck": cmd_readcheck, "remindhook": cmd_remindhook}[a.cmd](load(), a, payload)
         return
     set_session(env_session())
     s = load()
@@ -16465,7 +16789,7 @@ def main():
      "limitprobe": cmd_limitprobe, "model": cmd_model,
      "successor": cmd_successor, "threads": cmd_threads, "contribute": cmd_contribute,
      "doorbell": cmd_doorbell, "guardtest": cmd_guardtest,
-     "kinds": cmd_kinds}[a.cmd](s, a)
+     "kinds": cmd_kinds, "remind": cmd_remind}[a.cmd](s, a)
 
 
 if __name__ == "__main__":

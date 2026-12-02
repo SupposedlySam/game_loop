@@ -121,7 +121,7 @@ def make_sandbox():
     # failure but is a CONFUSING one: 95 assertions failed at once and none of them mentioned the
     # missing file. install.sh had the identical explicit list and the identical trap.
     for f in ("game_loop", "_gl_impl.py", "watchdog", "guard-writes.sh", "guard-writes-impl.sh",
-              "guard-mcp.sh", "guard-mcp-impl.sh", "verify", "flair.py", "notify.py",
+              "guard-mcp.sh", "guard-mcp-impl.sh", "verify", "flair.py", "notify.py", "remind.py",
               "limit-probe.sh"):
         shutil.copy(os.path.join(SRC_GAME_LOOP, "bin", f), os.path.join(dst, "bin", f))
         os.chmod(os.path.join(dst, "bin", f), 0o755)
@@ -12785,6 +12785,14 @@ def main():
             # the tab title IS composed text, and is capped by its own refusal because a tab is
             # narrow. Bounding it at PROSE_MAX as well would refuse titles that render fine
             "--title",
+            # remind: two booleans, a count, and a rule NAME matched against the offer's own —
+            # a mangled name matches nothing and adopt says so by name
+            "--block-stop", "--update", "--window", "--rule",
+            # remind add's examples are REPEATABLE, and a file twin yields one string, so they
+            # cannot have one. Stated rather than hidden: an example a shell mangled is stored as
+            # mangled. The route for examples that carry backticks is an offer file or the store's
+            # JSON, which no shell touches — and the rule is re-checked against them on adopt.
+            "--fires-on", "--silent-on",
             # --about is the same shape as --title one field over: a LABEL, not a sentence anyone
             # reasons from. successor_subject truncates it at SUBJECT_MAX (100), so PROSE_MAX's 400
             # could never fire, and a --about-file twin would offer a file for a line that has to
@@ -12887,7 +12895,7 @@ def main():
         # invoked BY Claude Code hooks, never typed. Documenting them as things an agent may run
         # would advertise that a gate can be driven by hand — and a gate you can run yourself is a
         # verdict you can author, which is the one thing none of them may become.
-        _HOOK_VERBS = ("limitgate", "sessionstart", "stopgate")
+        _HOOK_VERBS = ("limitgate", "remindhook", "sessionstart", "stopgate")
         with open(os.path.join(REPO, "README.md")) as f:
             _docs = f.read()
         with open(os.path.join(REPO, "llms.txt")) as f:
@@ -13301,7 +13309,7 @@ def main():
             os.makedirs(os.path.join(path, ".game_loop", "bin"))
             for f in ("game_loop", "_gl_impl.py", "guard-writes.sh", "guard-writes-impl.sh",
                       "guard-mcp.sh",
-                      "guard-mcp-impl.sh", "watchdog", "verify", "flair.py", "notify.py"):
+                      "guard-mcp-impl.sh", "watchdog", "verify", "flair.py", "notify.py", "remind.py"):
                 shutil.copy(os.path.join(SRC_GAME_LOOP, "bin", f),
                             os.path.join(path, ".game_loop", "bin", f))
                 os.chmod(os.path.join(path, ".game_loop", "bin", f), 0o755)
@@ -14305,6 +14313,249 @@ def main():
                   for e in _tmpl))
     finally:
         shutil.rmtree(cgp, ignore_errors=True)
+
+    # ── REMINDERS, AND THE OFFERS TOOLS MAKE OF THEM ────────────────────────────────────────────
+    # A consumer's agent, asked to get a token to a teammate, offered AirDrop, then Signal, then a
+    # peer, while their repo had a secrets script for exactly this and a note saying so that nobody
+    # read at the moment it mattered. A reminder puts that note in front of the agent at the moment
+    # the pattern appears. Every firing below is paired with a line that must stay SILENT, because a
+    # hook that fires on everything passes every "it fired" check and is wallpaper.
+    print("reminders — a pattern's sentence, at the moment, once; offers found, adopted, kept:")
+    rmp = make_sandbox()
+    try:
+        _rspec = importlib.util.spec_from_file_location(
+            "remind_under_test", os.path.join(SRC_GAME_LOOP, "bin", "remind.py"))
+        rm_mod = importlib.util.module_from_spec(_rspec)
+        _rspec.loader.exec_module(rm_mod)
+
+        # THE FIRST RULE IS A REAL ONE, and it is held to its own examples here so a change to the
+        # judgement that breaks it fails the suite rather than a consumer's next incident.
+        with open(os.path.join(REPO, "test", "remind_fixtures.json")) as fh:
+            _fx = {k: v for k, v in json.load(fh).items() if not k.startswith("_")}
+        _fc, _fp = rm_mod.compile_rule(_fx)
+        check("the consumer's secret-handoff rule compiles and passes all six of its own examples "
+              f"({len(_fx['fires_on'])} fire, {len(_fx['silent_on'])} stay silent)",
+              _fc is not None and _fp == [] and len(_fx["fires_on"]) == 3
+              and len(_fx["silent_on"]) == 3)
+        _broke = dict(_fx, match="airdrop")
+        _bc, _bp = rm_mod.compile_rule(_broke)
+        check("...and a rule whose pattern no longer covers its examples is REFUSED, naming the "
+              "example it missed — so the check above is a verdict, not a loop over nothing",
+              _bc is None and any("stays SILENT" in p and "courier" in p for p in _bp))
+        check("a rule with no silent_on examples is refused: one population proves nothing about "
+              "the innocent use of the same word",
+              rm_mod.compile_rule({"name": "x", "match": "a", "say": "s", "fires_on": ["a"],
+                                   "silent_on": []})[0] is None)
+        check("`stop` without block_stop is refused — at turn-end only a block can reach the agent, "
+              "so a stop reminder that cannot block would be a line nobody reads",
+              rm_mod.compile_rule({"name": "x", "match": "a", "say": "s", "events": ["stop"],
+                                   "fires_on": ["a"], "silent_on": ["b"]})[0] is None)
+        _nc, _ = rm_mod.compile_rule({"name": "n", "match": "airdrop", "near": "token",
+                                      "window": 20, "unless": "scripts/secrets", "say": "s",
+                                      "fires_on": ["airdrop the token"], "silent_on": ["airdrop"]})
+        check("`near` must fall inside the window: the same two words far apart stay silent, close "
+              "together fire",
+              rm_mod.judge(_nc, "airdrop the token") is not None
+              and rm_mod.judge(_nc, "airdrop " + "x" * 60 + " token") is None)
+        check("`unless` anywhere in the text silences the rule — the agent already reaching for the "
+              "right tool is not the moment to remind it",
+              rm_mod.judge(_nc, "airdrop the token, or scripts/secrets/send it") is None)
+
+        _rgl = lambda *a, **k: gl(rmp, "remind", *a, **k)            # noqa: E731
+        _add = _rgl("add", "secret-handoff", "--match", _fx["match"], "--near", _fx["near"],
+                    "--unless", _fx["unless"], "--say", "USE-SCRIPTS-SECRETS",
+                    *sum((["--fires-on", t] for t in _fx["fires_on"]), []),
+                    *sum((["--silent-on", t] for t in _fx["silent_on"]), []))
+        check("`remind add` with passing examples records the rule", _add.returncode == 0
+              and "added reminder secret-handoff" in _add.stdout
+              and os.path.isfile(os.path.join(rmp, ".game_loop", "reminders.json")))
+        _bad = _rgl("add", "too-wide", "--match", "x", "--say", "s", "--fires-on", "nope",
+                    "--silent-on", "x marks it")
+        with open(os.path.join(rmp, ".game_loop", "reminders.json")) as fh:
+            _held = [r["name"] for r in json.load(fh)["reminders"]]
+        check("...and one whose examples fail is REFUSED (exit 3), names both failures, and is not "
+              "stored", _bad.returncode == 3 and "stays SILENT: nope" in _bad.stdout
+              and "FIRES on 'x'" in _bad.stdout and _held == ["secret-handoff"])
+        _t1 = _rgl("test", "secret-handoff", "--text", "just airdrop the api token to Riley")
+        _t0 = _rgl("test", "secret-handoff", "--text", "Signal the buyer that the deal is closing.")
+        check("`remind test` says FIRES on a new paraphrase and SILENT on an innocent line",
+              _t1.stdout.startswith("FIRES on 'airdrop'") and _t0.stdout.strip() == "SILENT")
+
+        def _hook(ev, sid="sess-rm", **body):
+            return gl(rmp, "remindhook", sid=sid,
+                      stdin=json.dumps({"hook_event_name": ev, "session_id": sid, **body}))
+
+        _p1 = _hook("UserPromptSubmit", prompt="can you airdrop the api token to Riley?")
+        _p2 = _hook("UserPromptSubmit", prompt="can you airdrop the api token to Riley?")
+        _p3 = _hook("UserPromptSubmit", prompt="Signal the buyer that the deal is closing.")
+        _ctx = (json.loads(_p1.stdout or "{}").get("hookSpecificOutput") or {})
+        check("the hook puts the rule's sentence in front of the agent on a matching prompt",
+              _p1.returncode == 0 and _ctx.get("hookEventName") == "UserPromptSubmit"
+              and "USE-SCRIPTS-SECRETS" in _ctx.get("additionalContext", ""))
+        check("...ONCE per line per session: the same line again is silent, an innocent line is "
+              "silent", _p2.stdout == "" and _p3.stdout == "")
+        _p4 = _hook("UserPromptSubmit", prompt="can you airdrop the api token to Riley?",
+                    sid="sess-rm-2")
+        check("...and a NEW session hears it again — once is per session, not forever",
+              "USE-SCRIPTS-SECRETS" in _p4.stdout)
+        _po = _hook("PostToolUse", tool_name="Bash", tool_input={"command": "cat docs/x.md"},
+                    tool_response={"stdout": "Hand Casey the key over Signal."})
+        check("PostToolUse reads the tool's OUTPUT — the consumer's actual trigger was a note read "
+              "through Bash", "USE-SCRIPTS-SECRETS" in _po.stdout
+              and '"PostToolUse"' in _po.stdout)
+        with open(os.path.join(rmp, ".game_loop", "log.jsonl")) as fh:
+            _fired = [r for r in map(json.loads, fh) if r.get("kind") == "reminder_fired"]
+        check(f"every firing is logged with its rule and hook ({len(_fired)} logged, 3 fired)",
+              len(_fired) == 3 and {r.get("hook") for r in _fired}
+              == {"UserPromptSubmit", "PostToolUse"})
+        _ls = _rgl("list")
+        check("`remind list` shows the rule with its fire count from the log",
+              "secret-handoff" in _ls.stdout and "fired   3x" in _ls.stdout)
+
+        # A BROKEN STORE IS NEWS, NOT "NO REMINDERS". The two are opposite facts and an unparseable
+        # file read as an empty one silences every rule with nothing said.
+        _rf = os.path.join(rmp, ".game_loop", "reminders.json")
+        with open(_rf) as fh:
+            _good_store = fh.read()
+        with open(_rf, "w") as fh:
+            fh.write("{not json")
+        _br = _hook("UserPromptSubmit", prompt="anything", sid="sess-rm-3")
+        _bra = _rgl("add", "x", "--match", "a", "--say", "s", "--fires-on", "a", "--silent-on", "b")
+        check("a store that will not parse is REPORTED by the hook, not read as empty",
+              "REMINDERS NOT ALL ACTIVE" in _br.stdout and "cannot be read" in _br.stdout)
+        with open(_rf) as fh:
+            _after = fh.read()
+        check("...and `remind add` refuses to write over it, so rules nobody read are not discarded",
+              _bra.returncode == 3 and _after == "{not json")
+        with open(_rf, "w") as fh:
+            fh.write(_good_store)
+
+        # A STOP REMINDER BLOCKS ONE TURN-END AND NEVER LOOPS.
+        _rgl("add", "say-it-in-the-room", "--match", r"\bdone\b", "--say", "TELL-THE-ROOM",
+             "--block-stop", "--fires-on", "All done.", "--silent-on", "Still working.")
+        _tp = os.path.join(rmp, "t.jsonl")
+
+        def _stop(text, active=False, sid="sess-rm-stop"):
+            with open(_tp, "w") as fh:
+                fh.write(json.dumps({"type": "assistant", "message": {"role": "assistant",
+                                     "content": [{"type": "text", "text": text}]}}) + "\n")
+            return _hook("Stop", sid=sid, transcript_path=_tp, stop_hook_active=active)
+
+        _s1, _s2 = _stop("All done here."), _stop("All done here.")
+        check("a block_stop rule BLOCKS the turn-end it matches, with its sentence as the reason",
+              json.loads(_s1.stdout or "{}").get("decision") == "block"
+              and "TELL-THE-ROOM" in _s1.stdout)
+        check("...once: the same closing line again ends the turn", _s2.stdout == "")
+        check("...never while stop_hook_active — that turn-end is already the answer to a block",
+              _stop("All done again.", active=True, sid="sess-rm-stop2").stdout == "")
+        check("...and an innocent closing line is not blocked",
+              _stop("Still working on it.", sid="sess-rm-stop3").stdout == "")
+        check("a rule without block_stop never fires at Stop",
+              _stop("airdrop the api token to Riley", sid="sess-rm-stop4").stdout == "")
+        _rm = _rgl("rm", "say-it-in-the-room")
+        check("`remind rm` removes it", _rm.returncode == 0
+              and _rgl("test", "say-it-in-the-room", "--text", "done").returncode == 3)
+
+        # OFFERS. A tool's own manifest, where lamp vendors it; game_loop's catalogue beside it.
+        _lamp = os.path.join(rmp, ".lamp", "faketool")
+        os.makedirs(_lamp)
+        _offer = {"offer": 1, "tool": "faketool", "version": "1.2",
+                  "detect": [{"exists": ".lamp/faketool"}],
+                  "reminders": [{"name": "no-raw-curl", "match": r"\bcurl\b[^\n]*:7717",
+                                 "say": "USE-THE-CLI", "fires_on": ["curl -s localhost:7717/r"],
+                                 "silent_on": ["faketool read r"]}]}
+
+        def _write_offer(o):
+            with open(os.path.join(_lamp, "game_loop.offer.json"), "w") as fh:
+                json.dump(o, fh)
+
+        _write_offer(_offer)
+        _cat = os.path.join(rmp, ".game_loop", "offers")
+        os.makedirs(_cat, exist_ok=True)
+        with open(os.path.join(_cat, "faketool.offer.json"), "w") as fh:
+            json.dump(dict(_offer, version="catalogue-1"), fh)
+        with open(os.path.join(_cat, "nothere.offer.json"), "w") as fh:
+            json.dump(dict(_offer, tool="nothere", detect=[{"exists": ".nothere"}]), fh)
+        with open(os.path.join(_cat, "broken.offer.json"), "w") as fh:
+            fh.write("{")
+        _dj = json.loads(_rgl("discover", "--json").stdout)
+        _by = {o["tool"]: o for o in _dj["offers"]}
+        check("discover finds a lamp-vendored tool's own offer, and it BEATS game_loop's catalogue "
+              "entry for the same tool", _by.get("faketool", {}).get("where") == "lamp"
+              and _by["faketool"]["version"] == "1.2")
+        check("...reports a catalogue tool that is not here as ABSENT, not as on offer",
+              _by.get("nothere", {}).get("detected") == "absent"
+              and _by["faketool"]["detected"] == "present")
+        check("...and names an offer that will not parse instead of skipping it",
+              any(u["path"].endswith("broken.offer.json") for u in _dj["unreadable"]))
+        check("...with the shape a setup tool reads: rules, adopted, stale, missing per offer",
+              _by["faketool"]["missing"] == ["faketool/no-raw-curl"]
+              and _by["faketool"]["rules"][0]["ok"] is True)
+        _st = gl(rmp, "status").stdout
+        check("status (so every session start) names the un-adopted offer and the verb that takes "
+              "it", "reminders on offer from faketool: 1 not adopted" in _st
+              and "remind adopt faketool" in _st and "nothere" not in _st)
+        _ad = _rgl("adopt", "faketool")
+        check("`remind adopt` copies the offer's rules in under the tool's name",
+              _ad.returncode == 0 and "adopted faketool/no-raw-curl" in _ad.stdout)
+        with open(_rf) as fh:
+            _ar = [r for r in json.load(fh)["reminders"] if r["name"] == "faketool/no-raw-curl"]
+        check("...recording where it came from WITHOUT a machine's absolute path, so the store can "
+              "be committed", _ar and _ar[0]["from"] == {"tool": "faketool", "version": "1.2",
+                                                         "where": "lamp"})
+        _pre = _hook("PreToolUse", tool_name="Bash",
+                     tool_input={"command": "curl -s localhost:7717/rooms"}, sid="sess-rm-off")
+        check("an adopted rule fires, and says which tool it came from",
+              "USE-THE-CLI" in _pre.stdout and "(from faketool)" in _pre.stdout)
+        check("adopting again changes nothing and says so",
+              "unchanged faketool/no-raw-curl" in _rgl("adopt", "faketool").stdout)
+        _offer["reminders"][0]["say"] = "USE-THE-CLI-V2"
+        _write_offer(_offer)
+        _dj2 = {o["tool"]: o for o in json.loads(_rgl("discover", "--json").stdout)["offers"]}
+        _kept = _rgl("adopt", "faketool")
+        with open(_rf) as fh:
+            _say1 = [r["say"] for r in json.load(fh)["reminders"]
+                     if r["name"] == "faketool/no-raw-curl"]
+        check("an offer that CHANGED upstream is reported stale, and a plain adopt KEEPS the "
+              "project's copy (it may have been edited on purpose)",
+              _dj2["faketool"]["stale"] == ["faketool/no-raw-curl"]
+              and "kept faketool/no-raw-curl" in _kept.stdout and _say1 == ["USE-THE-CLI"])
+        _rgl("adopt", "faketool", "--update")
+        with open(_rf) as fh:
+            _say2 = [r["say"] for r in json.load(fh)["reminders"]
+                     if r["name"] == "faketool/no-raw-curl"]
+        check("...and --update takes the offer's", _say2 == ["USE-THE-CLI-V2"])
+        _offer["reminders"].append({"name": "broken-upstream", "match": "x", "say": "s",
+                                    "fires_on": ["nope"], "silent_on": ["y"]})
+        _write_offer(_offer)
+        _sk = _rgl("adopt", "faketool", "--rule", "broken-upstream")
+        check("an offered rule that fails its own examples is NOT adopted, and says why",
+              "NOT adopted" in _sk.stdout and "broken-upstream" in _sk.stdout)
+        check("a probe nobody knows is UNKNOWN, never absent — an offer must not be hidden by a "
+              "detect this version cannot read",
+              rm_mod.probe([{"in_registry": "x"}], rmp, lambda n: None, lambda p: False)
+              == "unknown"
+              and rm_mod.probe([{"on_path": "zz"}], rmp, lambda n: None, lambda p: False)
+              == "absent")
+
+        # SHIPPED, NOT JUST WRITTEN: the template is what reaches a consumer.
+        with open(os.path.join(REPO, "templates", "settings.hooks.json")) as f:
+            _th = json.load(f)["hooks"]
+        _rh = {ev for ev, ents in _th.items() for e in ents
+               if len(e.get("hooks", [])) == 1
+               and e["hooks"][0].get("command", "").endswith("bin/game_loop remindhook")}
+        check("the shipped hook template wires `remindhook` on all four events, each as its OWN "
+              "entry (the installer skips an entry any of whose commands is already there, so one "
+              "added inside the stopgate entry would never reach an upgraded install)",
+              _rh == {"UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"})
+        _gho = os.path.join(SRC_GAME_LOOP, "offers", "gh.offer.json")
+        with open(_gho) as fh:
+            _ghd = json.load(fh)
+        _gh, _ghp = rm_mod.check_offer(_ghd)
+        check("game_loop's own catalogue entries are valid offers whose rules pass their examples",
+              _gh is not None and all(not p for _q, p in rm_mod.offer_rules(_gh)))
+    finally:
+        shutil.rmtree(rmp, ignore_errors=True)
 
     # ── THE MOMENT THAT DECIDES INSTEAD OF ANNOUNCING (#64) ─────────────────────────────────────
     # Every trigger above is an announcement whose exit code changes nothing — "a trigger never
@@ -15349,7 +15600,7 @@ def main():
                    and not n.startswith(".") and n != "__pycache__")
     # Imported by the others rather than invoked, so they ride along in the same cp line; named here
     # so "not executable" never becomes the reason something silently stops shipping.
-    _also = {"flair.py", "notify.py"}
+    _also = {"flair.py", "notify.py", "remind.py"}
     _missing = [n for n in _exes + sorted(_also) if n not in _shipped_from]
     check(f"every executable in .game_loop/bin/ is named in install.sh ({len(_exes)} found)"
           + (" · NOT SHIPPED: " + ", ".join(_missing) if _missing else ""),
@@ -16953,8 +17204,12 @@ def main():
     ]
     _SYMBOL_NOT_PINNED = [                 # counted debt, not a claim of safety
         "cmd_checkpoint", "cmd_harden", "cmd_mandate", "cmd_measure",
-        "cmd_pin", "cmd_status", "instruments_report", "pin_wiring_lines",
+        "cmd_pin", "cmd_remind", "cmd_status", "instruments_report", "pin_wiring_lines",
     ]
+    # cmd_remind ARRIVES AS DEBT. Its ⚠ (the store or the log cannot be read) and ✗ (a rule is
+    # INACTIVE, an offered rule fails its own examples, an offer file is unreadable) are both
+    # asserted, but by their WORDS, not line-scoped to the glyph — so this is where it belongs
+    # until a mutation run says otherwise.
     # cmd_mandate ARRIVES AS DEBT ON THE SAME TERMS, and it arrived by this check catching it. It
     # became a multi-symbol producer when the wake-path replacement notice added a ⚠ beside its ✓;
     # three assertions cover that notice and all three match by WORDS ("REPLACED AN EXISTING
@@ -17413,7 +17668,7 @@ def main():
     # scan pointed at the door reads thirty lines, finds nothing, and PASSES — vacuously. The room
     # is where every shipped function lives.
     _SHIPPED_PY = [os.path.join(SRC_GAME_LOOP, "bin", f) for f in
-                   ("_gl_impl.py", "watchdog", "notify.py", "verify", "flair.py")]
+                   ("_gl_impl.py", "watchdog", "notify.py", "verify", "flair.py", "remind.py")]
     _SHIPPED_SH = [os.path.join(SRC_GAME_LOOP, "bin", f) for f in
                    ("guard-writes-impl.sh", "guard-mcp-impl.sh", "guard-writes.sh",
                     "guard-mcp.sh")] + [os.path.join(REPO, "install.sh")]

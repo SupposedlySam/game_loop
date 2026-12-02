@@ -159,6 +159,16 @@
 # The suite IS the guarantee, and the manifest decides what a change owes: both are gates, so both
 # owe a check. Named because `verify --coverage` reported them unchecked — the report working. Only
 # the suite owes the WHOLE of itself; the manifest's own rule names a section, further down.
+# THE REMINDER JUDGEMENT. _gl_impl.py imports remind.py at startup, so a remind.py that does not
+# import takes every verb and every hook down with it: it owes the whole suite, like the room does.
+".game_loop/bin/remind.py":
+  - "python3 test/prun.py"
+# The consumer's rule and game_loop's catalogue are read by the reminder section, which holds each to
+# its own fires_on/silent_on examples. WHAT THIS SKIPS: nothing else reads either file.
+"test/remind_fixtures.json":
+  - "python3 test/run.py --section 'house voice' --section 'reminders — a pattern'"
+".game_loop/offers/*.offer.json":
+  - "python3 test/run.py --section 'house voice' --section 'reminders — a pattern'"
 "test/run.py":
   - "python3 test/prun.py"
 # THE TRIPWIRE'S OWN CALIBRATION (#119). test/suite-floor.json sets the number the coverage gate

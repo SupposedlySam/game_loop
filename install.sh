@@ -926,7 +926,8 @@ if [ "$CENTRAL" = 1 ]; then
   # unreferenced copies sitting in the tree looking like they still matter.
   rm -f "$TARGET/.game_loop/bin/guard-writes-impl.sh" "$TARGET/.game_loop/bin/guard-mcp-impl.sh" \
         "$TARGET/.game_loop/bin/limit-probe.sh" "$TARGET/.game_loop/bin/notify.py" \
-        "$TARGET/.game_loop/bin/flair.py"
+        "$TARGET/.game_loop/bin/flair.py" "$TARGET/.game_loop/bin/remind.py"
+  rm -rf "$TARGET/.game_loop/offers"   # the reminder catalogue is read from the central install too
   echo "  $([ "$FRESH" = 1 ] && echo wrote || echo refreshed)  .game_loop/bin/ — 5 dispatcher shims (game_loop, watchdog, guard-writes.sh, guard-mcp.sh, verify), no local copy of the tool"
   GLC="${GAME_LOOP_CENTRAL:-$HOME/.claude/game_loop-central}"
   if [ -x "$GLC/.game_loop/bin/game_loop" ]; then
@@ -950,7 +951,11 @@ else
   # — a hard failure, on a payload that was perfectly installable a commit earlier.
   IMPL=""
   [ -f "$SRC/.game_loop/bin/_gl_impl.py" ] && IMPL="$SRC/.game_loop/bin/_gl_impl.py"
-  cp "$SRC/.game_loop/bin/game_loop" ${IMPL:+"$IMPL"} \
+  # remind.py: the same version-skew rule, for the same reason — a payload pinned before reminders
+  # existed is still installable, and its _gl_impl.py does not import a module it never had.
+  REMIND=""
+  [ -f "$SRC/.game_loop/bin/remind.py" ] && REMIND="$SRC/.game_loop/bin/remind.py"
+  cp "$SRC/.game_loop/bin/game_loop" ${IMPL:+"$IMPL"} ${REMIND:+"$REMIND"} \
      "$SRC/.game_loop/bin/watchdog" \
      "$SRC/.game_loop/bin/guard-writes.sh" "$SRC/.game_loop/bin/guard-writes-impl.sh" \
      "$SRC/.game_loop/bin/guard-mcp.sh" "$SRC/.game_loop/bin/guard-mcp-impl.sh" \
@@ -961,7 +966,15 @@ else
            "$TARGET/.game_loop/bin/guard-writes.sh" "$TARGET/.game_loop/bin/guard-writes-impl.sh" \
            "$TARGET/.game_loop/bin/guard-mcp.sh" "$TARGET/.game_loop/bin/guard-mcp-impl.sh" \
            "$TARGET/.game_loop/bin/verify" "$TARGET/.game_loop/bin/limit-probe.sh"
-  echo "  $([ "$FRESH" = 1 ] && echo copied || echo refreshed)  .game_loop/bin/ (game_loop, watchdog, guard-writes.sh + -impl, guard-mcp.sh + -impl, verify, flair.py, notify.py, limit-probe.sh)"
+  # THE REMINDER CATALOGUE (.game_loop/offers/): game_loop's own entries for tools that ship no
+  # offer of their own. Replaced whole, never merged: it is game_loop's, versioned with it, and an
+  # entry dropped upstream must not linger here as an offer nobody maintains. What a project ADOPTED
+  # from it lives in .game_loop/reminders.json, which this never touches.
+  if [ -d "$SRC/.game_loop/offers" ]; then
+    rm -rf "$TARGET/.game_loop/offers"
+    cp -R "$SRC/.game_loop/offers" "$TARGET/.game_loop/offers"
+  fi
+  echo "  $([ "$FRESH" = 1 ] && echo copied || echo refreshed)  .game_loop/bin/ (game_loop, watchdog, guard-writes.sh + -impl, guard-mcp.sh + -impl, verify, flair.py, notify.py, remind.py, limit-probe.sh)"
   if [ "$WAS_CENTRAL" = 1 ]; then
     echo "  reverted from central dispatch to full local copies — this repo no longer depends on a central install"
   fi
@@ -1376,7 +1389,7 @@ def sibling(cmd):
 
 
 known, unknown = {}, []
-for event in ("Stop", "PreToolUse"):
+for event in ("Stop", "PreToolUse", "PostToolUse", "UserPromptSubmit"):
     for entry in hooks.get(event, []):
         for cmd in commands(entry):
             if cmd and ".game_loop/" not in cmd:
@@ -1427,6 +1440,10 @@ for event, verb in RETIRED.items():
             del hooks[event]
         print(f"  retired {event} hook ({verb}): no longer registered, see #141")
 
+# ONE ENTRY PER NEW HOOK, NEVER A HOOK ADDED INSIDE AN EXISTING ENTRY. The de-dupe below skips an
+# entry when ANY of its commands is already registered, so a command appended to the Stop entry that
+# carries stopgate would reach fresh installs and never an upgraded one. remindhook's Stop
+# registration is its own entry for exactly that reason.
 for event, new_entries in block.items():
     arr = hooks.setdefault(event, [])
     existing_cmds = {c for e in arr for c in commands(e)}
@@ -1453,7 +1470,7 @@ with open(settings_f, "w") as f:
     json.dump(settings, f, indent=2)
     f.write("\n")
 print("  merged  .claude/" + os.path.basename(settings_f)
-      + " (PreToolUse guard + limitgate + crongate + Stop gate + watchdog)")
+      + " (PreToolUse guard + limitgate + crongate + Stop gate + watchdog + reminders)")
 # SAY WHICH FILE, AND WHAT THAT MEANS. This is the SHARED, source-controlled settings file, and
 # .game_loop/ is tracked too, so committing this turns the gates on for everyone who clones the
 # repo — which is the design, and was never told to the person choosing it. "merged

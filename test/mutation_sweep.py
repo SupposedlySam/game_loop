@@ -2743,6 +2743,13 @@ MUTANTS += [
      ".game_loop/bin/_gl_impl.py::harden_artifact", "    return resolve_read(p), None\n",
      ["is accepted for a reminder that exists"],
      'PROVISIONAL floor 1, awaiting measurement.', 1),
+    # A suite helper, but swept rather than excused: with no private_words configured (CI, a fresh
+    # clone) the scan it feeds is SKIPPED, so the positive controls are the only thing standing
+    # between "names nothing" and "finds nothing" on every machine that has no list.
+    ("_private_hits -> the private-word scan finds nothing, so every tracked file is clean",
+     "test/run.py::_private_hits", "    return []\n",
+     ["word-bounded and case-blind"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
 ]
 
 

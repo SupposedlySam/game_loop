@@ -20260,6 +20260,73 @@ def main():
           "does not reach a fresh clone is an oral tradition",
           _MARK in open(os.path.join(REPO, "CLAUDE.md")).read())
 
+    # PRIVATE WORDS: names that must never reach this public repo — a consumer's name above all.
+    # The list cannot live in a tracked file (it would publish what it protects), so it lives in
+    # the GITIGNORED .game_loop/config.local.json as `private_words`. Jonah, 2026-12-02: "Make sure
+    # not to mention [a consumer] in the public repo - genericize it". Checked by hand with a grep
+    # that day; this is that grep, made into something that runs.
+    #
+    # ABSENT IS SAID, NOT PASSED. A fresh clone and CI have no local config, and there the scan has
+    # nothing to look for. Reporting that as a green check would read as "no private names here"
+    # on exactly the machines that never looked — so it prints SKIPPED and asserts nothing.
+    # What it cannot see: commit messages and history. A name in a message is already published.
+    print("private words stay out of tracked files (a local list, never committed):")
+
+    def _private_hits(text, words):
+        out = []
+        for i, ln in enumerate(text.split("\n"), 1):
+            low = ln.lower()
+            for w in words:
+                if re.search(r"(?<![a-z0-9])" + re.escape(w.lower()) + r"(?![a-z0-9])", low):
+                    out.append((i, w))
+        return out
+
+    check("the private-word scan is word-bounded and case-blind: it finds the name in any case "
+          "and leaves a longer word that merely contains it",
+          _private_hits("ask Acme-Co about it", ["acme-co"]) == [(1, "acme-co")]
+          and _private_hits("ACME-CO", ["acme-co"]) == [(1, "acme-co")]
+          and _private_hits("acme-colour", ["acme-co"]) == []
+          and _private_hits("the acmeco tool", ["acme"]) == [])
+    _pw_cfg = os.path.join(REPO, ".game_loop", "config.local.json")
+    try:
+        with open(_pw_cfg) as fh:
+            _pw = json.load(fh).get("private_words")
+    except FileNotFoundError:
+        _pw = None
+    # In an EXTRACTED tree there is no git to ask, and nothing can be committed from it either.
+    _in_git = subprocess.run(["git", "rev-parse", "--git-dir"], cwd=REPO,
+                             capture_output=True).returncode == 0
+    check("...and the suite knows whether it stands in a git checkout: where a .git exists, git "
+          "must answer for it, or the skip below would hide a broken checkout as an extracted tree",
+          _in_git or not os.path.exists(os.path.join(REPO, ".git")))
+    if _in_git:
+        _ign = subprocess.run(["git", "check-ignore", "-q", _pw_cfg], cwd=REPO)
+        check("...and the file that holds the list is gitignored, so naming the words to protect "
+              "them cannot publish them",
+              _ign.returncode == 0)
+    else:
+        print("       SKIPPED: not a git checkout, so whether the list is ignored cannot be asked")
+    if not _pw:
+        print("       SKIPPED: no private_words in .game_loop/config.local.json — nothing was "
+              "looked for, and that is not a pass")
+    else:
+        check("private_words is a list of non-empty strings — a malformed list would scan for "
+              "nothing and pass", isinstance(_pw, list)
+              and all(isinstance(w, str) and w.strip() for w in _pw))
+        _pv = []
+        for _f in _files:
+            try:
+                with open(os.path.join(REPO, _f)) as fh:
+                    _txt = fh.read()
+            except (OSError, UnicodeDecodeError):
+                continue
+            _pv += [f"{_f}:{i}" for i, _w in _private_hits(_txt, _pw)]
+        # The offenders are printed by LOCATION only: the word itself would reach a CI log.
+        check(f"NO tracked file names a private word ({len(_pw)} word(s), {len(_files)} files "
+              "scanned)", not _pv)
+        if _pv:
+            print("       at: " + ", ".join(_pv[:8]))
+
     # #50 — THE SUITE MUST NOT BE ABLE TO HANG on the reply poll. A hang yields no verdict at all
     # and looks, from outside, exactly like a slow machine; it also made notify.replies impossible
     # for the sweep to measure, since the tool's method cannot terminate on it. Structural, because

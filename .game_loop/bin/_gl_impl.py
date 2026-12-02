@@ -14006,9 +14006,13 @@ def _local_key_diff(here, there):
     Anything else is {"here": v, "there": v}, with a key absent on one side given as null and
     "present" naming the side that has it. A file that is not a JSON object gives
     {"unparsed": [the side(s)]}: the bytes differ and the keys cannot be told, which is never {}.
+    A path of None is a side with NO file, compared as the empty policy it is (see _compare_local).
     """
     sides = {}
     for name, path in (("here", here), ("there", there)):
+        if path is None:
+            sides[name] = {}
+            continue
         try:
             with open(path) as fh:
                 d = json.load(fh)
@@ -14058,6 +14062,49 @@ def _local_keys_sentence(keys):
         else:
             parts.append("%s (here %s, main checkout %s)" % (k, json.dumps(v["here"]), json.dumps(v["there"])))
     return "Keys that differ: " + "; ".join(parts) + "."
+
+
+def _compare_local(pdir):
+    """config.local.json in this tree against the main checkout's: matched / drifted / unreadable,
+    plus `absent` (the side(s) with no file) and `keys` (_local_key_diff's answer when drifted).
+
+    A MISSING FILE IS AN EMPTY POLICY, NOT AN UNREADABLE ONE (showrunner, 2026-12-02). This used
+    _compare, whose _same_bytes answers None on any OSError, ENOENT included. So a tree-only file
+    landed in "unreadable", which no branch read, and the verdict was clean. A local layer only
+    ADDS (its keys merge with union semantics), so a tree carrying allow_write_roots or an mcp_*
+    grant the main checkout lacks enforces less than it, and that reported as byte-identical.
+
+    THE TWO DIRECTIONS ARE NOT SYMMETRIC, and that is deliberate:
+      - this tree has one, the main checkout has none: this tree's keys are compared against {}, so
+        every key it adds is named. A file holding no keys at all adds nothing and matches.
+      - this tree has none, the main checkout has one: the ordinary case. The file is gitignored and
+        per-tree, a tree without local wiring is only ever STRICTER, and reporting it would make
+        every adopted worktree notes-drifted on day one. Said as `absent`, never as "unreadable",
+        because nothing failed to read.
+    A copy that exists and cannot be read stays "unreadable", and the caller now says so.
+    """
+    here = os.path.join(ROOT, "config.local.json")
+    there = os.path.join(pdir, "config.local.json")
+    res = {"matched": [], "drifted": [], "unreadable": [],
+           "absent": [n for n, p in (("here", here), ("there", there)) if not os.path.lexists(p)],
+           "keys": {}}
+    if "here" in res["absent"]:
+        # Neither tree has one: the same (empty) policy. Only the main checkout has one: not
+        # compared, and `absent` says why.
+        if "there" in res["absent"]:
+            res["matched"].append("config.local.json")
+        return res
+    if "there" in res["absent"]:
+        keys = _local_key_diff(here, None)
+        res["drifted" if keys else "matched"].append("config.local.json")
+        res["keys"] = keys
+        return res
+    same = _same_bytes(here, there)
+    res["unreadable" if same is None else "matched" if same else "drifted"].append(
+        "config.local.json")
+    if same is False:
+        res["keys"] = _local_key_diff(here, there)
+    return res
 
 
 # `worktree --porcelain` verdicts, and what each is FOR. Only "clean" means compared-and-matching,
@@ -14195,10 +14242,8 @@ def worktree_drift():
     # detail sentence was also the config.local.json one, so a ledger difference was reported as a
     # policy difference. Found by reproducing both while adding the key diff showrunner asked for.
     # The order is now: rules, then the ways of not knowing, then code, then notes.
-    _local = _compare(["config.local.json"], pdir)
-    base["local_override"] = {**_local, "keys": (_local_key_diff(
-        os.path.join(ROOT, "config.local.json"), os.path.join(pdir, "config.local.json"))
-        if _local["drifted"] else {})}
+    _local = _compare_local(pdir)
+    base["local_override"] = _local
     base["compares"]["local_override"] = ["config.local.json"]
     if owned["unreadable"]:
         return {**base, "status": "unreadable",
@@ -14239,22 +14284,29 @@ def worktree_drift():
     # NOTES WEIGHT: the file is legitimately per-tree and gitignored. Exit 3 warns without blocking,
     # which is what a consumer asked for — the point is that the override stops being SILENT to the
     # layer above, not that it becomes an error.
-    # BOTH SIDES MUST EXIST. A worktree that simply has no local wiring while the parent does is
-    # the ORDINARY case — the file is gitignored and per-tree by design — and reporting that as
-    # drift would make every adopted worktree notes-drifted on day one, which is a check nobody
-    # would keep. The attack path (a session authoring one) is closed at the WRITE by #65; this
-    # comparison exists so that two trees which BOTH carry local wiring and disagree stop looking
-    # byte-identical to the layer above.
+    # ONE DIRECTION ONLY. A worktree that has no local wiring while the parent does is the ORDINARY
+    # case — the file is gitignored and per-tree by design, and a tree without it is only stricter —
+    # so it is never drift. A tree that carries one the main checkout LACKS is: its keys only add,
+    # and it used to report clean (showrunner, 2026-12-02; _compare_local has the whole of it). The
+    # attack path (a session authoring one) is closed at the WRITE by #65; this comparison exists so
+    # the layer above can see a tree enforcing less than the main checkout.
     notes = []
     if owned["drifted"]:
         notes.append("these owned-but-not-rule file(s) differ, which is ordinary for per-tree "
                      "notes: " + ", ".join(owned["drifted"]))
     if _local["drifted"]:
-        notes.append("config.local.json differs between these trees. Not a rule file, but its "
+        notes.append(("config.local.json exists in this tree and NOT in the main checkout"
+                      if "there" in _local["absent"] else
+                      "config.local.json differs between these trees")
+                     + ". Not a rule file, but its "
                      "keys MERGE WITH UNION semantics — allow_write_roots, deploy_verbs, "
                      "read_roots and every mcp_* grant — so these trees can enforce different "
                      "EFFECTIVE policy while every rule file is byte-identical. "
-                     + _local_keys_sentence(base["local_override"]["keys"]))
+                     + _local_keys_sentence(_local["keys"]))
+    if _local["unreadable"]:
+        # It used to fall through to clean: an unknown policy reported as a matching one.
+        notes.append("config.local.json could not be read on at least one side, so whether these "
+                     "trees enforce the same EFFECTIVE policy is NOT known")
     if notes:
         return {**base, "status": "notes-drifted",
                 "detail": "the rules and harness scripts match; " + " Also, ".join(notes)}

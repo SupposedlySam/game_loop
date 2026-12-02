@@ -7849,8 +7849,47 @@ def main():
                   dig(d, "local_override", "keys") == {}
                   and dig(d, "local_override", "drifted") == ["config.local.json"]
                   and "effective policy matches" in dig(d, "detail"))
+            # A COPY THAT CANNOT BE READ was "unreadable" and read by no branch, so it fell through
+            # to whatever the rest said. An unknown policy is not a matching one.
+            os.chmod(_lc_wt, 0)
+            d = json_text(gl(wt, "worktree", "--porcelain").stdout)
+            os.chmod(_lc_wt, 0o644)
+            check("...and a copy that cannot be READ is named unreadable and said in the detail, "
+                  "never left to fall through as though the policies matched",
+                  dig(d, "local_override", "unreadable") == ["config.local.json"]
+                  and "NOT known" in dig(d, "detail"))
+            # A TREE-ONLY FILE IS DRIFT (showrunner, 2026-12-02). With no file in the main checkout,
+            # this tree's grants were "unreadable" and the verdict clean, though its keys only ADD.
             os.remove(_lc_main)
+            with open(_lc_wt, "w") as f:
+                json.dump({"allow_write_roots": ["/crawler/scratch"]}, f)
+            d = json_text(gl(wt, "worktree", "--porcelain").stdout)
+            check("a config.local.json in this tree and NOT in the main checkout is drift, its keys "
+                  "named against an empty policy in the shape a key absent on one side always had",
+                  dig(d, "status") == "notes-drifted"
+                  and dig(d, "local_override", "drifted") == ["config.local.json"]
+                  and dig(d, "local_override", "absent") == ["there"]
+                  and dig(d, "local_override", "keys") == {"allow_write_roots": {
+                      "here": ["/crawler/scratch"], "there": None, "present": "here"}}
+                  and "NOT in the main checkout" in dig(d, "detail"))
+            with open(_lc_wt, "w") as f:
+                f.write("{}\n")
+            d = json_text(gl(wt, "worktree", "--porcelain").stdout)
+            check("...while a tree-only file holding NO keys adds nothing, so it matches",
+                  dig(d, "local_override", "matched") == ["config.local.json"]
+                  and dig(d, "local_override", "drifted") == [])
             os.remove(_lc_wt)
+            with open(_lc_main, "w") as f:
+                json.dump({"allow_write_roots": ["/shared"]}, f)
+            d = json_text(gl(wt, "worktree", "--porcelain").stdout)
+            check("...and the other direction — only the main checkout has one — is the ordinary "
+                  "case: not drift, and said as ABSENT here rather than as unreadable",
+                  dig(d, "local_override", "drifted") == []
+                  and dig(d, "local_override", "unreadable") == []
+                  and dig(d, "local_override", "absent") == ["here"]
+                  and "config.local.json" not in dig(d, "detail"))
+            with open(_lc_wt, "w") as f:
+                f.write("{}")
             r = gl(wt, "status")
             check("...and status says so as a note rather than as a finding",
                   "notes differ" in r.stdout and "RULES MATCH" in r.stdout

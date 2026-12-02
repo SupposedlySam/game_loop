@@ -587,7 +587,14 @@ try:
         st = json.load(f)
 except (OSError, ValueError):
     sys.exit(0)
-for a in st.get("authorized", []):
+# NEWEST FIRST, in all three consumers (showrunner, 2026-12-01). With two live grants on one path,
+# the oldest used to be spent: `authorize --again` recorded the human's new words for this act, the
+# write then spent an older grant made for something else, and log.jsonl attributed the change to
+# the wrong reason. The newest grant is the human's latest words, and `--again` exists to record
+# exactly that. Refusing until the agent picks one was rejected: choosing WHICH of a human's grants
+# covers an act is not the agent's call, and the older grant stays armed and visible in `status`
+# (authorize --again names it) rather than being silently consumed.
+for a in reversed(st.get("authorized", [])):
     if a.get("uses_left", 0) <= 0:
         continue
     # LAPSED IS ITS OWN ANSWER, and it is checked HERE rather than only in `status` because
@@ -654,7 +661,8 @@ now = datetime.datetime.now().isoformat(timespec="seconds")
 left = {}
 plan = []
 for off in offs:
-    for i, a in enumerate(st.get("authorized", [])):
+    # NEWEST FIRST, in all three consumers: see consume_authorization above.
+    for i, a in reversed(list(enumerate(st.get("authorized", [])))):
         if a.get("uses_left", 0) <= 0:
             continue
         if left.get(i, a["uses_left"]) <= 0:

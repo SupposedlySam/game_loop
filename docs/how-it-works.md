@@ -301,6 +301,13 @@ states its limits.
 The only way past it is the human, single-use and logged: `game_loop authorize --path <prefix> --reason
 "<their words>"`.
 
+With several live grants on the same thing, the **newest is spent first**, in all three guards. The
+oldest used to be: showrunner recorded a human's new words with `--again`, the write then spent an
+older grant made for something else, and the log attributed the change to the wrong reason. The
+older grant is not consumed; it stays armed, `authorize --again` lists it, and `--revoke` ends it.
+Asking the agent to choose was rejected, since which of a human's grants covers an act is not the
+agent's call.
+
 **It leaves a mark, so that "allowed" and "never ran" stop being the same observation** (#41). A deny
 is loud, but an allow is *silence* — and silence is exactly what a guard that checks nothing emits.
 Replacing `guard-writes-impl.sh` with a script that parses and exits 0 (present, wired, live,
@@ -501,7 +508,7 @@ and the log.
 **The first check, `piped-verdict`.** A test runner, checker or build piped into `tail`, `head` or
 `grep` exits with the filter's status, so a failing suite reads green, and the lines `tail` keeps are
 often not where the failure printed. Three projects built a private guard for it before this one
-(llm_chat, lamp, wcs). It refuses when a runner stands in COMMAND POSITION of a stage before the
+(llm_chat, lamp and a consumer). It refuses when a runner stands in COMMAND POSITION of a stage before the
 filter, and is quiet when `pipefail` or `PIPESTATUS` appears, when the output goes to a file first,
 and when the runner appears only inside quotes, a heredoc body, or as an argument. Command position
 matters: `grep -n make notes | head` was a false positive until it was required.

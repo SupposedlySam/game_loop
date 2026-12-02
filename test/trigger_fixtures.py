@@ -172,7 +172,7 @@ def classify_example(body):
 
     COMMENTS ARE STRIPPED FOR BOTH HALVES. Every example here carries a CONTRACT comment about
     non-zero exits, and the #130 example must quote `--author "@me"` to say what not to do — so a
-    scan over raw text either invents a blocker or convicts the documentation. wcs's rule, learned
+    scan over raw text either invents a blocker or convicts the documentation. A consumer's rule, learned
     the hour a postmortem naming its own markers tripped the guard it was about: a guard you cannot
     write about is one somebody switches off.
 

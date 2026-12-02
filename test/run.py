@@ -1521,6 +1521,30 @@ def main():
         check("a Write spend is logged as authorized_write",
               '"authorized_write"' in log and "authztest-write" in log)
 
+        # TWO LIVE GRANTS ON ONE PATH SPEND THE NEWEST (showrunner, 2026-12-01). `--again` recorded
+        # the human's new words, then the Write spent an OLDER grant with a different reason, so
+        # log.jsonl attributed the change to words that never described it.
+        _nw = os.path.expanduser("~/authztest-newest")
+        gl(wgproj, "authorize", "--path", _nw, "--reason", "the OLD words, for something else",
+           GAME_LOOP_SESSION="")
+        _nw2 = gl(wgproj, "authorize", "--path", _nw, "--reason", "the NEW words, for this write",
+                  "--again", "test: a second live grant", GAME_LOOP_SESSION="")
+        check("authorize --again names the older grant it leaves LIVE, so it is seen rather than "
+              "found later",
+              _nw2.returncode == 0 and "STILL LIVE" in _nw2.stdout and "the OLD words" in _nw2.stdout)
+        _nwr = guard(wgproj, {"tool_name": "Write",
+                              "tool_input": {"file_path": os.path.join(_nw, "x.md")}})
+        with open(os.path.join(wgproj, ".game_loop", "log.jsonl")) as f:
+            _nwl = [json.loads(l) for l in f if '"authorized_write"' in l and "authztest-newest" in l]
+        check("with two live grants on one path, the write spends the NEWEST and the log carries "
+              "its words — the oldest used to be spent, under a reason that never described the act",
+              not denied(_nwr) and _nwl and _nwl[-1].get("reason") == "the NEW words, for this write")
+        check("...and the older grant is still armed for the next write, not lost",
+              allowed(wgproj, {"tool_name": "Write",
+                               "tool_input": {"file_path": os.path.join(_nw, "y.md")}})
+              and denied(guard(wgproj, {"tool_name": "Write",
+                                        "tool_input": {"file_path": os.path.join(_nw, "z.md")}})))
+
         # A GRANT SPENT IN SILENCE (#103). Single-use bounds HOW MANY times a hatch may be spent,
         # never WHAT FOR — so a grant armed for one purpose is indistinguishable from one armed for
         # whatever eventually spends it, and the permanent entry then reads as human-sanctioned
@@ -2445,7 +2469,7 @@ def main():
         check("an unmandated session still forwards the slack reply (exit 2)",
               r.returncode == 2 and "yes deploy it" in r.stderr)
 
-        # A TOP-LEVEL MESSAGE IS NOT THE ANSWER (wcs, 2026-11-12). It was forwarded "like a thread
+        # A TOP-LEVEL MESSAGE IS NOT THE ANSWER (a consumer, 2026-11-12). It was forwarded "like a thread
         # reply" and cleared the arm: the human posted "Testing" to check the channel reached the run,
         # and the watchdog delivered it as the answer to "Did Tennessee approve...?". It still wakes
         # the session, labelled, and the question stays armed for its real answer.
@@ -2486,7 +2510,7 @@ def main():
               r.returncode == 2 and "yes, approved" in r.stderr
               and "answered your T3 question in its Slack thread" in r.stderr and _slk_after is None)
         FakeSlack.thread_replies = []
-        # A REPLY CAN GO IN-THREAD (wcs, 2026-11-12): send() took a thread ts and the verb never
+        # A REPLY CAN GO IN-THREAD (a consumer, 2026-11-12): send() took a thread ts and the verb never
         # passed one, so every reply landed top-level.
         FakeSlack.posts.clear()
         gl(proj, "notify", "--thread", "111.777", "--text", "on it", sid="sess-slk")
@@ -2495,7 +2519,7 @@ def main():
               bool(_tp) and _tp[-1].get("thread_ts") == "111.777" and "on it" in _tp[-1].get("text", ""))
         # LISTENING WITH NOTHING ARMED (opt-in; Jonah, 2026-11-12). A mandated run whose open work is
         # all the human's is rung three times and stood down, and from then on nothing read the
-        # channel, so the human's message from their phone reached nobody (wcs).
+        # channel, so the human's message from their phone reached nobody (a consumer).
         print("a stood-down mandated run hears the human in Slack, when the project opted in:")
         _lsid = "sess-lsn"
         _lsd = os.path.join(proj, ".game_loop", "sessions", _lsid)
@@ -2537,7 +2561,7 @@ def main():
         check("...while WITHOUT the opt-in the same run stands down exactly as before: nothing read, "
               "nothing delivered",
               _lr0.returncode == 0 and "are you still on the Utah one?" not in _lr0.stderr)
-        # THE COUNTING WINDOW (wcs's retest, 2026-11-12): the ring count had been reset by work, the
+        # THE COUNTING WINDOW (a consumer's retest, 2026-11-12): the ring count had been reset by work, the
         # human posted while rings were counting, and #212 only listened after the stand-down, so
         # the message was never read. Each idle check now reads the channel before ringing.
         _lrc, _lstc = _listen_case(True, rings=0)
@@ -2551,7 +2575,7 @@ def main():
               "not delivered as news, while every later one is",
               "are you still on the Utah one?" not in _lrn.stderr
               and float(_lstn.get("slack_listen_seen") or 0) > 200.0)
-        # THE LISTENER QUIT ON THE HARNESS'S OWN WRITES (wcs, 2026-11-12): twice it started at a
+        # THE LISTENER QUIT ON THE HARNESS'S OWN WRITES (a consumer, 2026-11-12): twice it started at a
         # stand-down and quit 20 s later on "transcript grew", from bookkeeping records the idle turn was
         # still flushing, and Jonah's 19:51 message reached nobody. Driven live: listening starts,
         # a turn-duration record lands mid-poll, then the human's message arrives.
@@ -8260,7 +8284,7 @@ def main():
         check("...and prose that merely MENTIONS a tool_use block is not one: the transcript is "
               "parsed, not grepped, or a paragraph about this check would count as the work",
               '"watchdog_rearm"' not in _cap_case([_talk]))
-        # GAME_LOOP'S OWN BOOKKEEPING IS NOT THE WORK (wcs, 2026-11-11). Every open item was the
+        # GAME_LOOP'S OWN BOOKKEEPING IS NOT THE WORK (a consumer, 2026-11-11). Every open item was the
         # human's; the session answered each ring with the checkpoint the Stop gate demands, and that
         # tool call re-armed the cap: nine paid rings in six minutes, with no honest exit.
         def _bash(cmd):
@@ -8293,7 +8317,7 @@ def main():
         _read = {"type": "assistant", "message": {"content": [
             {"type": "tool_use", "name": "Read", "input": {"file_path": "/repo/x.py"}}]}}
         # ONLY ACTING IS WORK (2026-11-13), reversing #208's "reading is research": a session waiting
-        # on others answered each ring by reading its inbox, and every read re-armed the cap (wcs,
+        # on others answered each ring by reading its inbox, and every read re-armed the cap (a consumer,
         # showrunner-code-owner).
         _mcpread = {"type": "assistant", "message": {"content": [
             {"type": "tool_use", "name": "mcp__llm_chat__read", "input": {"channel": "x"}}]}}
@@ -9658,7 +9682,7 @@ def main():
           "asked for repo" in inspect.getsource(_um._upstream_fetch))
 
     print("a grant can be WITHDRAWN, and a revoke that matched nothing refuses:")
-    # REPORTED BY wcs, WHO HAND-EDITED state.json BECAUSE NO VERB EXISTED — which is exactly the
+    # REPORTED BY A CONSUMER, WHO HAND-EDITED state.json BECAUSE NO VERB EXISTED — which is exactly the
     # working-around this repo asks consumers to report rather than absorb. What they found when
     # they looked properly: FIVE live grants and THIRTEEN unspent uses across two state files, one
     # dated six weeks earlier with eight uses left. A grant is armed until something spends it, and
@@ -9772,7 +9796,7 @@ def main():
 
 
     print("every session records that it ran, bound or not — the population the notice is FOR:")
-    # REPORTED BY wcs, and it is the mandate-substrate gap one level up. They went to sample the
+    # REPORTED BY A CONSUMER, and it is the mandate-substrate gap one level up. They went to sample the
     # population the unbound-mandate notice exists FOR — sessions that ran without binding anything
     # — and found game_loop's own state cannot describe it. All nine unbound sessions in their tree
     # were BYTE-IDENTICAL at 666 bytes, recording exactly one thing: that they oriented. With no
@@ -9818,7 +9842,7 @@ def main():
                   for w in ("die(", "out(", "if s.get(\"turns\") >")))
 
     print("what a mandate said about its own finish line is recorded as FACTS, not a verdict:")
-    # TWICE IN ONE EXCHANGE wcs's MEASUREMENT KILLED A DESIGN BEFORE IT WAS BUILT, and this is the
+    # TWICE IN ONE EXCHANGE A CONSUMER'S MEASUREMENT KILLED A DESIGN BEFORE IT WAS BUILT, and this is the
     # second. What I was going to build: --set nudges when the text carries no finish line, and
     # records `has_finish_line: false` so a clear-side gate could later be answerable. They ran it
     # against 42 real mandate_set records first.
@@ -9872,7 +9896,7 @@ def main():
           "that would have caught that near-miss from outside the repo that made it",
           _inline["markers_checked"] == list(_um._FINISH_MARKERS)
           and "done when" in _inline["markers_checked"])
-    # wcs MEASURED THE MARKER'S PRECISION over 42 records: 5 hits, 40% right. Every miss was a
+    # A CONSUMER MEASURED THE MARKER'S PRECISION over 42 records: 5 hits, 40% right. Every miss was a
     # LEXICAL match (`until`, three times — cautioning against a source, forbidding a re-run, and
     # as a condition on item (2) of four); both true positives were `DONE WHEN:`, capitalised and
     # colon-terminated. Their rule: prefer TYPOGRAPHIC markers over lexical ones, because a word
@@ -9941,7 +9965,7 @@ def main():
                   for w in ("out(", "die(", "warn")))
 
     print("a grant can LAPSE, and lapsed is not spent and not revoked:")
-    # "A GRANT THAT LAPSES IS NOT A REMINDER; IT IS THE GUARD CLOSING ITSELF." — wcs, who argued me
+    # "A GRANT THAT LAPSES IS NOT A REMINDER; IT IS THE GUARD CLOSING ITSELF." — a consumer, who argued me
     # out of the cheaper version of this. THE HATCH IS "LOUD, NARROW, SINGLE-USE": narrow has always
     # meant narrow in PATH and narrow in COUNT and unbounded in TIME, and time is the only one of
     # the three that acts while nobody is looking, which is the exact condition under which a stale
@@ -10094,7 +10118,7 @@ def main():
           not any(_um.long_work_hit(_bash(c)) for c in
                   ("git status", "echo hi", "ls | grep pytest", "git log --oneline | head",
                    "python3 x.py && echo done")))
-    # MENTION VERSUS USE, REPORTED TWICE IN ONE DAY IN TWO REPOS. wcs hit it writing a knowledge-base
+    # MENTION VERSUS USE, REPORTED TWICE IN ONE DAY IN TWO REPOS. A consumer hit it writing a knowledge-base
     # entry whose BODY quoted `git worktree add` as the example of the thing not to do — the advice
     # fired on their prose about the advice — and their own matcher had it with `Kansas` matching
     # "Kansas City". showrunner fixed the class in their guard; this is their fix.
@@ -10175,7 +10199,7 @@ def main():
 
     print("a test result piped into tail/head/grep is refused before it runs (piped-verdict):")
     # THREE PROJECTS REPORTED IT in the 2026-11-18 harvest (llm_chat's piped-verdict trigger, lamp
-    # entries 8-9, wcs entry 1): `pytest | tail -5` exits with TAIL's status, so a failing suite
+    # entries 8-9, a consumer's entry 1): `pytest | tail -5` exits with TAIL's status, so a failing suite
     # reads green and the lines kept are not the failure. Each built a private guard; this is one.
     _pv = _um.piped_verdict_reason
     _pv_fire = ("python3 test/run.py 2>&1 | tail -5", "cd x && pytest -q | tail",
@@ -10364,7 +10388,7 @@ def main():
                                                  "shell_gate_block"]
           and all(r["check"] == "interpreter-write" and r["sid"] == "abcdefgh" for r in _gr_recs))
 
-    print("a WORK verb after a signpost is a stall too (wcs, measured in their own repo):")
+    print("a WORK verb after a signpost is a stall too (a consumer, measured in their own repo):")
     # REPORTED BY A CONSUMER WHO RAN OUR PATTERN AGAINST THEIR OWN STALL, not against an idea.
     # Their turn ended with "Next I'm rebuilding the artifact on the county's 51 parcels" and
     # the human had to send a message to restart the run.
@@ -14477,7 +14501,7 @@ def main():
         check("...a '## Follow-ups' HEADING over a doable item is a leftovers section too",
               _end(sid="sess-left-head", msg="Shipped.\n\n## Follow-ups\n- rename the "
                    "flag").returncode == 2)
-        # THE LABEL NAMED ONLY TWO VERBS (wholesale-command-station, 2026-11-30): a closing
+        # THE LABEL NAMED ONLY TWO VERBS (a consumer project, 2026-11-30): a closing
         # "Not built yet:" over three items was allowed, because both patterns knew "not done" and
         # "not finished" and nothing else. Built, shipped, implemented and wired say the same thing.
         # Each shape gets its OWN session: a gate that blocks one session repeatedly stands down,
@@ -20120,12 +20144,12 @@ def main():
     check("no duplicate key means NO tail at all — the notice is the exception, not a banner on "
           "every run",
           _vmod["duplicate_key_tail"]() == "")
-    # A BACKSLASH IN A RULE IS REFUSED, NOT DECODED — reported by wcs, who ran the three legs
+    # A BACKSLASH IN A RULE IS REFUSED, NOT DECODED — reported by a consumer, who ran the three legs
     # against their own copy instead of reading them. This parser strips surrounding quotes and
     # decodes NOTHING, so `bash -n \"$f\"` reaches the shell with the backslashes still attached
     # and it looks for a file named "$f", quotes included.
     #
-    # WCS'S POINT IS WHY THIS REFUSES RATHER THAN WARNS, and it is better than the one I had. The
+    # THE CONSUMER'S POINT IS WHY THIS REFUSES RATHER THAN WARNS, and it is better than the one I had. The
     # instance that was found failed CLOSED — the mangled filename errored, `|| exit 1` fired,
     # verify went red, somebody looked. The same escape in a rule shaped to fail OPEN (anything
     # ending `|| true`, a grep whose pattern merely stops matching, a test guarding an echo) prints

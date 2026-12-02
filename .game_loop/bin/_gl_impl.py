@@ -1380,7 +1380,7 @@ def authorizations_report(s):
          % (len(live), spent, (", %d revoked" % len(revoked)) if revoked else "",
             (", %d lapsed" % len(expired)) if expired else "")]
     for a in live[:6]:
-        # THE AGE, BESIDE THE BALANCE. wcs read past "5 live, 6 spent" on every run of a long
+        # THE AGE, BESIDE THE BALANCE. A consumer read past "5 live, 6 spent" on every run of a long
         # session and then reported that status did not surface grants at all — so the count alone
         # is demonstrably not enough to make a stale grant look stale. An age is the one number
         # that says which of these was a decision made for the work in front of you.
@@ -2448,7 +2448,7 @@ def _limitgate_verdict(s, payload, now_epoch):
 #
 # WHY IT LIVES HERE RATHER THAN IN showrunner, whose version works today: the mandate and the
 # doorbell are this tool's, so their gate re-derives a conclusion this one is better placed to
-# state; and it reaches only repos that install showrunner, while balooga, llm_chat, wcs and every
+# state; and it reaches only repos that install showrunner, while balooga, llm_chat, consumer projects and every
 # other consumer has the identical gap. Nine installs, one covered. They offered to delete theirs
 # and were asked to keep it until this one has fired somewhere real, because a notice that has never
 # fired and a notice that CANNOT fire look identical from the inside.
@@ -2522,7 +2522,7 @@ _LEADING_ENV = re.compile(r"^(?:[A-Za-z_][A-Za-z_0-9]*=\S*\s+)+")
 def _blank_quoted(cmd):
     """Quoted CONTENTS replaced by spaces, quotes and length kept.
 
-    REPORTED TWICE IN ONE DAY, in two repos, in two alphabets. wcs hit it writing a knowledge-base
+    REPORTED TWICE IN ONE DAY, in two repos, in two alphabets. A consumer hit it writing a knowledge-base
     entry whose BODY quoted `git worktree add` as the example of the thing not to do, and the advice
     fired on their prose about the advice; their own matcher had the identical bug with `Kansas`
     matching "Kansas City" and pinning a Missouri buyer to Kansas. showrunner fixed the same class
@@ -2875,7 +2875,7 @@ If the exit code genuinely does not matter here, run the identical command again
 def piped_verdict_reason(command):
     """The refusal text when a verdict command's exit status is lost into tail/head/grep, else None.
     Pure. Reported by three projects in the 2026-11-18 harvest (llm_chat's piped-verdict trigger,
-    lamp entries 8-9, wcs entry 1)."""
+    lamp entries 8-9, a consumer's entry 1)."""
     code = shell_code_only(command)
     if _KEEPS_STATUS_PAT.search(code):
         return None
@@ -3931,7 +3931,7 @@ wake you to do the announced work."""
 # whether or not a second search would have found one. It turns a silent leftover into a stated
 # reason, which a human can judge, and does no more than that.
 #
-# ONE VERB LIST FOR BOTH PATTERNS (wholesale-command-station, 2026-11-30). They named only "done" and
+# ONE VERB LIST FOR BOTH PATTERNS (a consumer project, 2026-11-30). They named only "done" and
 # "finished", so a closing "Not built yet:" over three items was allowed. Built, shipped, implemented
 # and wired say the same thing. The two patterns had already drifted apart: the heading lacked
 # "not yet finished", which the label had. One list stops that recurring with the next verb.
@@ -4533,7 +4533,7 @@ def cmd_notify(s, a):
         return
     text = a.text or ("test page from game_loop. If you are reading this, the channel ACCEPTED and "
                       "DELIVERED it — which is the half sending cannot prove on its own.")
-    # --thread (wcs, 2026-11-12): send() always took a thread ts, but the verb never passed one,
+    # --thread (a consumer, 2026-11-12): send() always took a thread ts, but the verb never passed one,
     # so every reply landed top-level and the human could not tell which message it answered.
     res = notify.send("manual", text, thread_ts=(a.thread or None))
     if res is None:
@@ -4959,7 +4959,7 @@ def cmd_claim(s, a):
 
 # ── what a mandate SAID about its own finish line: facts, not a verdict ──────────────────────────
 #
-# THE SEQUENCING IS wcs's AND SO IS THE SHAPE, and it is the second time in one exchange their
+# THE SEQUENCING IS A CONSUMER'S AND SO IS THE SHAPE, and it is the second time in one exchange their
 # measurement killed a design of mine that I was about to build.
 #
 # WHAT I WAS GOING TO BUILD: `mandate --set` nudges when the text carries no finish line, and
@@ -4982,7 +4982,7 @@ def cmd_claim(s, a):
 #   exactly the mandates nobody re-checks.
 #
 # SO: RECORD THE FACTS, NOT THE CONCLUSION. Three things that cannot be wrong because they are not
-# judgements, plus the EVIDENCE for each — which is the half that answers wcs's false positive. A
+# judgements, plus the EVIDENCE for each — which is the half that answers a consumer's false positive. A
 # bare `true` gives a later reader nothing to judge; `until` with the words either side of it lets
 # them see it sits inside item (2) and decide in a second. Storing the conclusion destroys the
 # information that would show the conclusion was wrong.
@@ -5002,7 +5002,7 @@ _ENUM_ITEM_PAT = re.compile(r"(?:^|\s)(?:\(\d+\)|\d+[.)]|[-*•])\s+\S", re.M)
 def _typographic_at(text, i, marker):
     """Was this marker TYPED AS A CONVENTION — upper case and followed by a colon?
 
-    wcs's rule, and it is the one that separates the two populations they measured: "prefer markers
+    a consumer's rule, and it is the one that separates the two populations they measured: "prefer markers
     that are TYPOGRAPHIC (caps, colon, line-initial) over markers that are lexical. A word can be
     used in a sentence; a convention has to be typed on purpose."
 
@@ -6827,17 +6827,17 @@ def recurrence_lines(reason, real, raw_path):
 
 # ── a grant that lapses ──────────────────────────────────────────────────────────────────────────
 #
-# "A GRANT THAT LAPSES IS NOT A REMINDER; IT IS THE GUARD CLOSING ITSELF." — wcs, who argued me out
+# "A GRANT THAT LAPSES IS NOT A REMINDER; IT IS THE GUARD CLOSING ITSELF." — a consumer, who argued me out
 # of the cheaper version of this and was right.
 #
 # THE HATCH IS "LOUD, NARROW, SINGLE-USE". Narrow has always meant narrow in PATH and narrow in
 # COUNT, and unbounded in TIME — and time is the only one of the three that acts while nobody is
-# looking, which is exactly the condition under which a stale grant is dangerous. wcs measured five
+# looking, which is exactly the condition under which a stale grant is dangerous. A consumer measured five
 # live grants and thirteen unspent uses in their tree, one dated six weeks earlier with eight uses
 # left, covering a repo root, an app container data dir, ~/.config/showrunner and an MCP verb.
 #
 # I PROPOSED THE CHEAPER RUNG AND IT WAS ALREADY REFUTED. My argument was that a lapse only helps
-# where somebody remembers to set one, so status should name a grant's AGE instead. wcs's answer
+# where somebody remembers to set one, so status should name a grant's AGE instead. A consumer's answer
 # was to point at themselves: `status` printed "authorize grants: 5 live, 6 spent" on every run of
 # a long session, they read past it every time, and then told the human it did not surface grants
 # at all. Asking that same line to argue harder is asking a channel to succeed where it has just
@@ -6957,7 +6957,7 @@ def grant_matches(a, target):
 def authorize_revoke(s, a):
     """Withdraw a live grant. DISARMED, NOT DELETED — and loud when it matched nothing.
 
-    Reported by wcs, who had no verb for this and hand-edited state.json, which is the working-
+    Reported by a consumer, who had no verb for this and hand-edited state.json, which is the working-
     around this repo asks consumers to report instead of absorb. What they found when they looked
     properly: five live grants and thirteen unspent uses across two state files, one dated six
     weeks earlier with eight uses left. A grant is armed until something spends it, and nothing
@@ -7300,7 +7300,26 @@ def cmd_authorize(s, a):
           "  asked : NO armed question in this session — the record says so, because a hatch spent "
           "with\n          nobody asked and one spent after asking must not read the same later")),
         "→ the guard will consume this and log the use. It is permanent in log.jsonl.",
+        *_older_live_lines(_same),
         *recur)
+
+
+def _older_live_lines(same):
+    """Name the older grants on the same thing that this one leaves ARMED.
+
+    The guards spend the NEWEST live grant first (showrunner, 2026-12-01: an older grant with a
+    different reason was spent instead of the one just recorded, and the log attributed the change
+    to the wrong words). So an older live grant is not consumed by the next act; it waits, and it
+    is said here rather than discovered later in `status`."""
+    live = [g for g in same if grant_live(g)]
+    if not live:
+        return []
+    return (["  older : %d earlier grant(s) on this are STILL LIVE; this newest one is spent first, "
+             "and they stay armed:" % len(live)]
+            + ["          \"%s\" (%s use(s) left)" % ((g.get("reason") or "").splitlines()[0][:90]
+                                                  if g.get("reason") else "", g.get("uses_left"))
+               for g in live]
+            + ["          `authorize --revoke` one that no longer stands."])
 
 
 # ── merge attribution ────────────────────────────────────────────────────────────────────────────
@@ -8910,7 +8929,7 @@ _CONTINUE_PATTERNS = (
 
 
 # EVERY ALTERNATIVE BELOW NAMES A META-VERB OF STARTING — start, begin, do, tackle, pick up, moving
-# on — and that is the flaw wcs measured rather than argued. "Next I'm REBUILDING the artifact" uses
+# on — and that is the flaw a consumer measured rather than argued. "Next I'm REBUILDING the artifact" uses
 # a WORK verb, and the set of work verbs is open: pulling, wiring, drafting, checking, running. An
 # alternation over them loses by construction, because the announcement just picks one nobody listed.
 #
@@ -9743,7 +9762,7 @@ def stop_trigger_block(s, payload, notices, allowed_by=None):
 def record_session_activity(s, now_iso=None):
     """One monotonic counter per session, written whether or not a mandate is bound.
 
-    REPORTED BY wcs, AND IT IS THE SAME STRUCTURAL GAP AS THE MANDATE SUBSTRATE, one level up.
+    REPORTED BY A CONSUMER, AND IT IS THE SAME STRUCTURAL GAP AS THE MANDATE SUBSTRATE, one level up.
     They went to sample the population the unbound-mandate notice exists FOR — sessions that ran
     without binding anything — and found that game_loop's own state cannot describe it. Every
     unbound session in their tree recorded exactly one thing, that it oriented, and the nine were
@@ -15371,9 +15390,9 @@ def harden_rung(text):
     """argparse type for `harden --rung`: a ladder rung 1..6, returned as an int.
 
     It was a free string, so the record and the trigger payload carried "3", and two consumers'
-    harden triggers (llm_chat's learnings-broadcast, wcs's broadcast-learning) each found that out
+    harden triggers (llm_chat's learnings-broadcast, a consumer's broadcast-learning) each found that out
     from a captured payload after shaping code to an int. Free text also let the wrong ladder in:
-    wcs's log holds two hardens at rung "T0", which is the COST ladder (T0-T3), not this one. A rung
+    A consumer's log holds two hardens at rung "T0", which is the COST ladder (T0-T3), not this one. A rung
     nobody can read as a number is not a rung, so it is refused where it is typed (rung 2, LOUD).
     Records written before this keep their strings; anything reading the log must take both."""
     t = (text or "").strip()
@@ -15391,7 +15410,7 @@ def artifact_relative(paths):
 
     The payload's `artifact` holds ABSOLUTE paths, which is right for a trigger that opens the file
     and wrong for one that shares the learning: a room or an issue would see this machine's
-    layout. wcs's broadcast-learning reduced them by hand. This is that reduction, done once,
+    layout. A consumer's broadcast-learning reduced them by hand. This is that reduction, done once,
     beside the absolute list rather than instead of it, so no existing trigger changes."""
     repo = os.path.realpath(REPO_ROOT)
     out = []

@@ -554,7 +554,7 @@ MUTANTS = [
      ['no backslash produces NO refusal', 'is REFUSED, naming the line',
       'NOTHING WAS CHECKED', 'states the silent half'],
      "FLOOR OWED, RECORDED 0 — this file's standing precedent over a hand-measured number. "
-     "REPORTED BY A CONSUMER (wcs) who ran the legs against their own copy rather than reading "
+     "REPORTED BY A CONSUMER who ran the legs against their own copy rather than reading "
      "them: the manifest reader strips quotes and decodes NOTHING, so a YAML escape reaches the "
      "shell as literal bytes and the command that runs is not the command the file says. "
      "NEUTERED TO \"\" IS THE OLD BEHAVIOUR EXACTLY — before this, a backslashed rule was parsed "
@@ -609,7 +609,7 @@ MUTANTS = [
      ['live grant\'s AGE is printed beside its balance', 'SILENT under a day'],
      "FLOOR OWED, RECORDED 0, AND EXPECT THE NOTHING-DIRECTION CAVEAT: neutered to \"\" this "
      "satisfies the silent-under-a-day assertion BY CONSTRUCTION, so only the one requiring the "
-     "note to APPEAR can kill it. wcs is the measured instance this exists for — they read past "
+     "note to APPEAR can kill it. A consumer is the measured instance this exists for — they read past "
      "\"5 live, 6 spent\" on every run of a long session and then reported that status did not "
      "surface grants at all.", 0),
     ("consume_authorization -> no human grant is ever honoured for an MCP tool",
@@ -629,7 +629,7 @@ MUTANTS = [
      ["only tool calls are game_loop CHECKPOINT / STATUS / TRANS / --help does NOT re-arm",
       "POLLS a running job and writes a WRAPPED checkpoint",
       "a reply that only READS after a ring"],
-     "EVERYTHING IS WORK IS THE REPORTED WORLD, twice: wcs (2026-11-11), nine rings in six minutes "
+     "EVERYTHING IS WORK IS THE REPORTED WORLD, twice: a consumer (2026-11-11), nine rings in six minutes "
      "answered with checkpoints, and c9156a5d (2026-09-02), ~220 rings answered with a sweep poll and "
      "a 'No change.' checkpoint. The arms that must still count as work pass BY CONSTRUCTION under "
      "this neuter, which is why they are paired with the excused ones. MEASURED 2026-11-12 at bdd1f4f plus this change, in a CLONE, by neutering by hand and listing the suite's FAIL rows: 2. RE-MEASURED 2026-11-13 at 45117f7 plus the look-only change, in a CLONE: 3 (three reachability rows also fail, excluded as bookkeeping).", 3),
@@ -900,7 +900,7 @@ MUTANTS = [
     ("_blank_quoted -> quoted spans are left intact for the matcher to read",
      ".game_loop/bin/_gl_impl.py::_blank_quoted", "    return cmd\n",
      ['QUOTED inside an argument is not an invocation', 'quote-blanking preserves LENGTH'],
-     "FLOOR OWED, RECORDED 0. showrunner's fix, taken rather than reinvented, after wcs hit the "
+     "FLOOR OWED, RECORDED 0. showrunner's fix, taken rather than reinvented, after a consumer hit the "
      "class twice in one day in two alphabets — prose quoting `git worktree add` tripping the "
      "advice about it, and `Kansas` matching \"Kansas City\". A word boundary is not a semantic "
      "boundary, and returning the command unblanked is precisely the pre-fix state.", 0),
@@ -1452,7 +1452,7 @@ MUTANTS = [
     ("session_resumed_since -> every harness write reads as the session taking a turn",
      ".game_loop/bin/watchdog::session_resumed_since", "    return True\n",
      ["does NOT quit on records the harness writes"],
-     "ALWAYS RESUMED IS THE REPORTED WORLD (wcs, 2026-11-12): the stand-down listener quit 20 s after "
+     "ALWAYS RESUMED IS THE REPORTED WORLD (a consumer, 2026-11-12): the stand-down listener quit 20 s after "
      "starting, twice, on the idle turn's own bookkeeping records, and a message waited 55 minutes. "
      "MEASURED 2026-11-12 at c74c252 plus this change, in a CLONE, by neutering by hand and listing the suite's FAIL rows: 2 (two more failed only from a banned word in that run's tree, since fixed).", 2),
     ("wake_checks_wait -> a declared wake path never verifies, so every idle check rings",
@@ -1470,12 +1470,12 @@ MUTANTS = [
     ("listen_watermark -> listening never starts, so the channel is never read",
      ".game_loop/bin/watchdog::listen_watermark", "    return None\n",
      ["while rings are still COUNTING", "the watermark STARTS"],
-     "NEVER STARTED IS THE RETEST'S WORLD (wcs, 2026-11-12): Jonah's \"Testing\" arrived while rings "
+     "NEVER STARTED IS THE RETEST'S WORLD (a consumer, 2026-11-12): Jonah's \"Testing\" arrived while rings "
      "were counting, the listener had not started, and nothing read it. MEASURED 2026-11-12 at d8aeaf3 plus this change, in a CLONE, by neutering by hand and listing the suite's FAIL rows: 4.", 4),
     ("notify.listens -> the opt-in is never seen, so a stood-down run hears nothing",
      ".game_loop/bin/notify.py::listens", "    return False\n",
      ["WAKES on the human's channel message"],
-     "NEVER LISTENING IS THE REPORTED WORLD (wcs, 2026-11-12): with nothing armed, a human's "
+     "NEVER LISTENING IS THE REPORTED WORLD (a consumer, 2026-11-12): with nothing armed, a human's "
      "message to a stood-down run reached nobody. The without-opt-in arm passes BY CONSTRUCTION. "
      "MEASURED 2026-11-12 at 9d8516d plus this change, in a CLONE, by neutering by hand and listing the suite's FAIL rows: 2.", 2),
     ("notify.channel_messages -> the channel is never read",
@@ -2643,31 +2643,39 @@ MUTANTS += [
 
 
 # THE gh DOOR'S READERS (2026-12-01): every outward gh piece of a command, the repo each targets,
-# and the standing grant that covers it. Floors owed by the next sweep, not guessed.
+# and the standing grant that covers it.
 MUTANTS += [
     ("gh_outward_writes -> no command has an outward gh write: the door is open",
      ".game_loop/bin/_gl_impl.py::gh_outward_writes", "    return []\n",
      ["refuses an issue comment at command position", "a comment grant does NOT carry a repo delete"],
-     'PROVISIONAL floor 1, awaiting measurement.', 1),
+     'Measured at 97760c4: killed 22.', 22),
     ("_gh_target -> no gh write's repo can be read",
      ".game_loop/bin/_gl_impl.py::_gh_target", '    return None, "neutered"\n',
      ["gh_standing_writes allows a named write", "from a repos/<owner>/<name>/ endpoint"],
-     'PROVISIONAL floor 1, awaiting measurement.', 1),
+     'Measured at 97760c4: killed 11.', 11),
     ("_gh_repo_slug -> nothing spells a github.com repo",
      ".game_loop/bin/_gl_impl.py::_gh_repo_slug", "    return None\n",
      ["gh_standing_writes allows a named write", "from the cwd's one GitHub remote"],
-     'PROVISIONAL floor 1, awaiting measurement.', 1),
+     'Measured at 97760c4: killed 6.', 6),
     ("_gh_cwd_repo -> no directory resolves to a repo",
      ".game_loop/bin/_gl_impl.py::_gh_cwd_repo", '    return None, "neutered"\n',
      ["from the cwd's one GitHub remote"],
-     'PROVISIONAL floor 1, awaiting measurement.', 1),
+     'Measured at 97760c4: killed 4.', 4),
     ("_gh_api_endpoint -> no gh api call names an endpoint",
      ".game_loop/bin/_gl_impl.py::_gh_api_endpoint", "    return None\n",
      ["from a repos/<owner>/<name>/ endpoint"],
-     'PROVISIONAL floor 1, awaiting measurement.', 1),
+     'Measured at 97760c4: killed 3.', 3),
     ("gh_standing_grant -> no standing grant ever covers a write",
      ".game_loop/bin/_gl_impl.py::gh_standing_grant", "    return None\n",
      ["gh_standing_writes allows a named write", "LOGS it like a spend"],
+     'Measured at 97760c4: killed 6.', 6),
+]
+
+# authorize --again names the older live grants it leaves armed (2026-12-01).
+MUTANTS += [
+    ("_older_live_lines -> an older live grant goes unmentioned",
+     ".game_loop/bin/_gl_impl.py::_older_live_lines", "    return []\n",
+     ["authorize --again names the older grant it leaves LIVE"],
      'PROVISIONAL floor 1, awaiting measurement.', 1),
 ]
 

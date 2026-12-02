@@ -39,7 +39,11 @@ RULE_KEYS = {"name", "match", "near", "window", "unless", "say", "block_stop", "
 EVENTS = ("prompt", "pre", "post", "stop")
 HOOK_EVENT = {"UserPromptSubmit": "prompt", "PreToolUse": "pre", "PostToolUse": "post",
               "Stop": "stop"}
-NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)?$")
+# UNDERSCORES ARE IN because tools are named with them: llm_chat is `.lamp/llm_chat` and the
+# `llm_chat` executable, the two places discovery looks. The first version took dashes only, which
+# refused llm_chat's own offer and this repo's documented example (reported by llm_chat's owner,
+# 2026-12-02). A tool cannot rename itself to satisfy a reader of its manifest.
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*(/[a-z0-9][a-z0-9_-]*)?$")
 DEFAULT_WINDOW = 300
 EXCERPT = 160
 OFFER_FILE = "game_loop.offer.json"
@@ -73,7 +77,7 @@ def compile_rule(rule):
         problems.append("unknown key(s): " + ", ".join(unknown))
     name = rule.get("name")
     if not isinstance(name, str) or not NAME_RE.match(name):
-        problems.append("name: lower-case letters, digits and dashes, optionally <tool>/<name>")
+        problems.append("name: lower-case letters, digits, dashes and underscores, optionally <tool>/<name>")
     say = rule.get("say")
     if not isinstance(say, str) or not say.strip():
         problems.append("say: the sentence to show is required")
@@ -219,7 +223,7 @@ def check_offer(doc):
                         f"{doc.get('offer')!r}")
     tool = doc.get("tool")
     if not isinstance(tool, str) or not NAME_RE.match(tool) or "/" in tool:
-        problems.append("tool: the tool's name, lower-case letters, digits and dashes")
+        problems.append("tool: the tool's name, lower-case letters, digits, dashes and underscores")
     detect = doc.get("detect")
     if not isinstance(detect, list) or not detect:
         problems.append("detect: at least one probe, e.g. {\"on_path\": \"<tool>\"}")

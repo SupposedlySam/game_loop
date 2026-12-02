@@ -1323,7 +1323,8 @@ block.
 ```json
 {"offer": 1, "tool": "llm_chat", "version": "0.9",
  "detect": [{"on_path": "llm_chat"}, {"exists": ".lamp/llm_chat"}],
- "reminders": [{"name": "...", "match": "...", "say": "...", "fires_on": ["..."], "silent_on": ["..."]}]}
+ "reminders": [{"name": "example_rule", "match": "\\bexample\\b", "say": "The sentence the agent reads.",
+                "fires_on": ["an example line"], "silent_on": ["an innocent line"]}]}
 ```
 
 `remind discover` looks where tools actually land: `.lamp/<tool>/`, a dot-directory at the project
@@ -1346,6 +1347,13 @@ have been edited on purpose. `adopt --update` takes the offer's.
 **Session start names what is on offer.** `status` prints how many reminders are active and names
 each tool here with rules not yet adopted, and the command that adopts them. It skips the PATH walk,
 because status runs on every start: a tool found only through PATH appears in `remind discover`.
+
+**A reminder can be what a learning hardens into.** `harden --artifact
+.game_loop/reminders.json#<name>` names one rule, not the file: the file alone would be satisfied by a
+store holding every rule except the one the learning is about. The name must exist and the rule must
+be active (it compiles and passes its own examples). A `#` on any other file is refused, because the
+harness cannot check what it points at. A reminder advises and never refuses, so it is a lower rung
+than a gate.
 
 What this does not do: it does not judge meaning, only text. A paraphrase the regex does not cover is
 silent, which is why the examples travel with the rule and the suite runs them.

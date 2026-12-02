@@ -2736,6 +2736,16 @@ MUTANTS += [
      'PROVISIONAL floor 1, awaiting measurement.', 1),
 ]
 
+# harden names one reminder: `<reminders.json>#<name>` (2026-12-02), promised to the consumer whose
+# incident started `remind`. Neutered to the plain path check, a fragment is refused again.
+MUTANTS += [
+    ("harden_artifact -> a #fragment is never understood, so no reminder can be hardened",
+     ".game_loop/bin/_gl_impl.py::harden_artifact", "    return resolve_read(p), None\n",
+     ["is accepted for a reminder that exists"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
+]
+
+
 NOT_SWEPT = {
     "test/run.py::_log_kinds": "a suite helper: it reads the sandbox log's records of one kind for "
         "the gh door section; neutering it would test the test rather than the door.",

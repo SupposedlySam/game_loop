@@ -15718,6 +15718,36 @@ def artifact_relative(paths):
     return out
 
 
+def harden_artifact(p):
+    """(resolved, problem) for one --artifact entry. A plain path must be a real file, as ever.
+
+    `<reminders.json>#<name>` NAMES ONE REMINDER, promised to the consumer whose incident started
+    `remind`: the reminder is the encoded form of their learning, and the file alone would be
+    satisfied by a store that holds every rule except that one. So the fragment is checked against
+    the store, and the reminder must COMPILE — an INACTIVE rule is a learning with a receipt, which
+    is the thing harden exists to refuse. A fragment on any other file is not understood, so it is
+    not stripped either: the whole string must still be a real file, and the refusal says why."""
+    if "#" not in p or resolve_read(p) is not None:
+        return resolve_read(p), None
+    path, name = p.rsplit("#", 1)
+    real = resolve_read(path)
+    if real is None or real != os.path.realpath(REMINDERS_F):
+        return None, (f"{p}: a #fragment is understood only on {REMINDERS_F}, where it names a "
+                      "reminder; anywhere else this harness cannot check what it points at")
+    rules, problem = _remind_store()
+    if problem:
+        return None, f"{p}: {problem}"
+    held = [r for r in rules if isinstance(r, dict) and r.get("name") == name]
+    if not held:
+        return None, (f"{p}: no reminder named {name!r} (held: "
+                      + (", ".join(sorted(str(r.get("name")) for r in rules
+                                          if isinstance(r, dict))) or "none") + ")")
+    _c, problems = remind.compile_rule(held[0])
+    if _c is None:
+        return None, f"{p}: reminder {name!r} is INACTIVE — " + " / ".join(problems)
+    return f"{real}#{name}", None
+
+
 def cmd_harden(s, a):
     """Record a learning converted into an artifact the harness enforces.
 
@@ -15730,12 +15760,17 @@ def cmd_harden(s, a):
             "A learning you only WRITE DOWN is a promise to remember — sessions break it.\n"
             "Encode it; take the highest rung that applies:\n  " + "\n  ".join(HARDEN_LADDER))
     paths = [p.strip() for p in a.artifact.split(",") if p.strip()]
-    resolved = {p: resolve_read(p) for p in paths}
+    resolved, why = {}, []
+    for p in paths:
+        resolved[p], problem = harden_artifact(p)
+        if problem:
+            why.append(problem)
     bad = [p for p, r in resolved.items() if r is None]
     if bad:
         die("these --artifact paths aren't real files: " + ", ".join(bad) + "\n"
-            "Hardening means the artifact EXISTS (code / assert / check / tool), not a plan to write "
-            "one. Write it first, then record it here.")
+            + "".join(f"  {w}\n" for w in why)
+            + "Hardening means the artifact EXISTS (code / assert / check / tool), not a plan to "
+            "write one. Write it first, then record it here.")
     general = (getattr(a, "general", None) or "").strip()
     s["retro_owes_harden"] = None          # CONSUME: the retro's obligation is paid by the act
     logline({"kind": "harden", "learning": a.learning, "artifact": list(resolved.values()),

@@ -14456,6 +14456,39 @@ def main():
         check("`remind rm` removes it", _rm.returncode == 0
               and _rgl("test", "say-it-in-the-room", "--text", "done").returncode == 3)
 
+        # HARDEN NAMES ONE REMINDER, not the file that holds all of them — promised to the consumer
+        # whose incident started this. The file alone is satisfied by a store holding every rule
+        # but the one the learning is about.
+        def _hr(art):
+            return gl(rmp, "harden", "--learning", "L", "--artifact", art, "--mechanism", "M",
+                      "--rung", "3", sid="sess-rm-harden")
+        _hok = _hr(_rf + "#secret-handoff")
+        with open(os.path.join(rmp, ".game_loop", "log.jsonl")) as fh:
+            _hrec = [r for r in map(json.loads, fh) if r.get("kind") == "harden"]
+        check("`harden --artifact <reminders.json>#<name>` is accepted for a reminder that exists, "
+              "and the record keeps the name",
+              _hok.returncode == 0 and "HARDENED" in _hok.stdout and _hrec
+              and _hrec[-1]["artifact"] == [os.path.realpath(_rf) + "#secret-handoff"])
+        _hno = _hr(_rf + "#no-such-rule")
+        check("...and REFUSED for a name the store does not hold, listing the ones it does",
+              _hno.returncode != 0 and "no reminder named 'no-such-rule'" in _hno.stdout + _hno.stderr
+              and "secret-handoff" in _hno.stdout + _hno.stderr)
+        _hother = _hr(os.path.join(rmp, ".game_loop", "config.json") + "#anything")
+        check("...and a #fragment on any other file is refused rather than stripped — this harness "
+              "cannot check what it points at",
+              _hother.returncode != 0 and "understood only on" in _hother.stdout + _hother.stderr)
+        with open(_rf) as fh:
+            _st = json.load(fh)
+        _st["reminders"].append({"name": "gone-wrong", "match": "zzz", "say": "s",
+                                 "fires_on": ["nope"], "silent_on": ["x"]})
+        with open(_rf, "w") as fh:
+            json.dump(_st, fh)
+        _hin = _hr(_rf + "#gone-wrong")
+        check("...and refused for a reminder that is INACTIVE, which encodes nothing",
+              _hin.returncode != 0 and "INACTIVE" in _hin.stdout + _hin.stderr)
+        with open(_rf, "w") as fh:
+            fh.write(_good_store)
+
         # OFFERS. A tool's own manifest, where lamp vendors it; game_loop's catalogue beside it.
         _lamp = os.path.join(rmp, ".lamp", "faketool")
         os.makedirs(_lamp)
@@ -14554,6 +14587,17 @@ def main():
         _gh, _ghp = rm_mod.check_offer(_ghd)
         check("game_loop's own catalogue entries are valid offers whose rules pass their examples",
               _gh is not None and all(not p for _q, p in rm_mod.offer_rules(_gh)))
+        # THE DOCUMENTED EXAMPLE IS AN OFFER TOO, and it failed the check it documents: its tool was
+        # `llm_chat` when names took dashes only. llm_chat's owner found it by trying to ship one.
+        # A schema's example that nothing runs is the first thing to drift from the schema.
+        with open(os.path.join(REPO, "docs", "how-it-works.md")) as fh:
+            _hiw = fh.read()
+        _ex = re.search(r"\*\*Offers: tools bring their own\.\*\*.*?```json\n(.*?)```", _hiw, re.S)
+        _exd, _exp = rm_mod.check_offer(json.loads(_ex.group(1))) if _ex else (None, ["not found"])
+        check("the offer example in docs/how-it-works.md is a VALID offer, underscored tool name "
+              "and all, whose rule passes its own examples: " + ("; ".join(_exp) or "valid"),
+              _exd is not None and _exd["tool"] == "llm_chat"
+              and all(not p for _q, p in rm_mod.offer_rules(_exd)))
     finally:
         shutil.rmtree(rmp, ignore_errors=True)
 

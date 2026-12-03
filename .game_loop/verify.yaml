@@ -183,6 +183,10 @@
 # does not close "wrong in the quiet direction", and the difference is worth knowing.
 "test/suite-floor.json":
   - "python3 test/prun.py"
+# The runner that reports the verdict, and records the green runs a release reuses
+# (prun --reuse-green): a change to it is a change to what a release stands on.
+"test/prun.py":
+  - "python3 test/prun.py"
 # The sweep decides whether the suite's silence-shaped assertions are worth anything (#42), and it
 # now FAILS a run rather than only printing. Its verdict line and its list of producers are checked
 # by the suite — cheaply, without running the sweep, which is one full pass per producer.

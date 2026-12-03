@@ -1852,6 +1852,28 @@ MUTANTS += [
      "neutering it and running the section, not estimated.", 2),
 ]
 
+# prun --reuse-green (lamp's release gate stands on the run verify just did). reusable_green is
+# mutated in the DANGEROUS direction, always reusing: returning None only costs a re-run, so the
+# safe-direction mutant would measure the wrong risk.
+MUTANTS += [
+    ("content_tree -> no content can be fingerprinted, so nothing is ever recorded",
+     "test/prun.py::content_tree", "    return None\n",
+     ["fingerprint IS its commit's tree", "EDITED file changes it", "UNTRACKED file changes it"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
+    ("reusable_green -> any record passes the release gate, whatever content it ran on",
+     "test/prun.py::reusable_green", "    return {\"tree\": tree, \"at\": 0}\n",
+     ["not for a DIFFERENT tree", "older than the age bound", "UNKNOWN tree"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
+    ("green_runs -> the record always reads empty",
+     "test/prun.py::green_runs", "    return []\n",
+     ["remember_green round-trips"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
+    ("remember_green -> a green run is never written down",
+     "test/prun.py::remember_green", "    return\n",
+     ["remember_green round-trips"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
+]
+
 MUTANTS += [
     ("note_line -> a floor nobody explained renders exactly like one somebody accepted",
      "test/mutation_sweep.py::note_line", "    return None\n",

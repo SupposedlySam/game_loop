@@ -16,13 +16,22 @@ run CONCURRENTLY. Two sections that write the same absolute path would race here
 run. `--verify` exists for exactly that: it runs the shards, runs the whole suite serially, and
 diffs every assertion NAME and VERDICT between them. A speedup that changes an outcome is not a
 speedup, and the only honest way to know is to compare.
+
+`--reuse-green` IS THE RELEASE GATE'S FLAG. Every green full run is recorded against a fingerprint
+of the content it ran on (test/.green-runs.json, gitignored). With the flag, a run whose content
+already has a recent green record passes without re-running; anything else runs as usual. lamp's
+polish for this repo is meant to be `python3 test/prun.py --reuse-green`, so a release stands on the
+full run verify just did rather than repeating it serially. Why, and what the fingerprint cannot
+see, is written beside content_tree() below.
 """
-import argparse, json, os, re, subprocess, sys, time
+import argparse, datetime, json, os, re, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
 RUN = os.path.join(HERE, "run.py")
 TIMINGS = os.path.join(HERE, ".section-times.json")
+GREEN = os.path.join(HERE, ".green-runs.json")
 FLOOR = os.path.join(HERE, "suite-floor.json")
 COUNT = re.compile(r"^(\d+) passed, (\d+) failed", re.M)
 OUTCOME = re.compile(r"^  (ok|FAIL)\s+(.*)$", re.M)
@@ -156,6 +165,103 @@ def outcomes(text):
     return {m.group(2).strip(): m.group(1) for m in OUTCOME.finditer(text)}
 
 
+# A GREEN RUN IS EVIDENCE ABOUT CONTENT, so it is recorded against the content and reused for it.
+#
+# WHY THIS EXISTS, measured over 312 runs of lamp's publish trigger (.game_loop/log.jsonl, 2026-08
+# to 2026-12): lamp's gate re-ran the whole suite SERIALLY on the commit `verify` had just passed in
+# parallel, and the step grew from a 4.7-minute median in August to 12 minutes in December. Of its 13
+# failures, one was a 180s budget, two came after the suite passed (lamp refusing for its own
+# reason), and ten lost their reason to a record that kept only stderr (fixed in aceeed4). No
+# recorded failure was the suite catching something verify had not.
+#
+# The re-run was not pure waste, and the two things it bought are kept:
+#   1. A FULL suite on exactly what ships. verify runs only the sections a change owes, so a commit
+#      that touched only a guard carried section evidence. Reuse is granted only for a FULL run
+#      recorded against the identical tree, so that commit still runs the whole suite at release.
+#   2. Serial order. Only `--verify` compares serial and parallel; that is a property of the
+#      runner, not of a commit, and belongs on a schedule rather than on every release.
+#
+# WHAT THE FINGERPRINT DOES NOT SEE (INV6): gitignored files (local config, session state), and the
+# machine — the interpreter, gh, bash. A record older than GREEN_MAX_AGE is ignored so that drift
+# in the second kind is bounded; verify-then-release is minutes apart, so the bound costs nothing.
+GREEN_MAX_AGE = 12 * 3600
+GREEN_KEEP = 10
+
+
+def content_tree(root=REPO):
+    """The git tree hash of `root`'s working tree as it is NOW — tracked and untracked files, the
+    gitignored ones excluded — or None when that cannot be known.
+
+    Built in a COPY of the index, so the real index (what the person has staged) is never touched.
+    None when `root` is not itself a repository's top level: the sweep runs this suite in a tree
+    with no .git, and a tree nested in some OTHER repository must not borrow that one's hash.
+    """
+    def git(*args, env=None):
+        return subprocess.run(["git", *args], cwd=root, env=env, capture_output=True, text=True)
+    try:
+        top = git("rev-parse", "--show-toplevel")
+        if top.returncode != 0 or os.path.realpath(top.stdout.strip()) != os.path.realpath(root):
+            return None
+        idx = git("rev-parse", "--git-path", "index")
+        if idx.returncode != 0:
+            return None
+        real_index = os.path.join(root, idx.stdout.strip())
+        with tempfile.TemporaryDirectory() as d:
+            copy = os.path.join(d, "index")
+            if os.path.exists(real_index):
+                # Seeded, so unchanged files are not re-hashed — and copy2, NOT copyfile, because
+                # the index's OWN mtime is what git's racy-clean check compares each file against.
+                # A fresh mtime on the copy made a same-size edit within a second of the last index
+                # write read as unchanged: a stale hash, which here would be a false reuse. Caught
+                # by the suite flaking on exactly that edit, not by reasoning.
+                shutil.copy2(real_index, copy)
+            env = dict(os.environ, GIT_INDEX_FILE=copy)
+            if git("add", "-A", "--", ".", env=env).returncode != 0:
+                return None
+            tree = git("write-tree", env=env)
+        sha = tree.stdout.strip()
+        return sha if tree.returncode == 0 and re.fullmatch(r"[0-9a-f]{40,64}", sha) else None
+    except (OSError, ValueError):
+        return None
+
+
+def green_runs(path=GREEN):
+    """The recorded green full runs, newest last. An unreadable record is NO record: reuse is the
+    optimisation, and the answer to not knowing is to run the suite."""
+    try:
+        with open(path) as f:
+            runs = json.load(f)
+        return [r for r in runs if isinstance(r, dict) and isinstance(r.get("tree"), str)]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def reusable_green(tree, runs, now=None, max_age=GREEN_MAX_AGE):
+    """The recorded green run for exactly `tree` that is young enough to stand for this machine, or
+    None. A None tree (content unknown) matches nothing, however the record reads."""
+    if not tree:
+        return None
+    now = time.time() if now is None else now
+    for r in reversed(runs):
+        at = r.get("at")
+        if r["tree"] == tree and isinstance(at, (int, float)) and 0 <= now - at <= max_age:
+            return r
+    return None
+
+
+def remember_green(tree, distinct, wall, path=GREEN, started=None):
+    """Record a green FULL run against the content it ran on. Written atomically; a lost race with
+    another session's write costs only a re-run, never a false green."""
+    runs = [r for r in green_runs(path) if r["tree"] != tree]
+    runs.append({"tree": tree, "at": time.time() if started is None else started,
+                 "distinct": distinct, "wall_sec": round(wall, 1)})
+    tmp = path + ".tmp.%d" % os.getpid()
+    with open(tmp, "w") as f:
+        json.dump(runs[-GREEN_KEEP:], f, indent=1)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("-j", "--jobs", type=int, default=0, help="0 = one per core")
@@ -163,7 +269,25 @@ def main():
                     help="also run the whole suite serially and diff every outcome")
     ap.add_argument("--time", action="store_true",
                     help="record per-section times for future balancing")
+    ap.add_argument("--reuse-green", action="store_true",
+                    help="pass without re-running when a green full run is recorded for this exact "
+                         "content (a release gate's flag: the work it repeats was just done)")
     a = ap.parse_args()
+    # THE FINGERPRINT IS TAKEN BEFORE THE RUN, and again after it: a file edited mid-run was checked
+    # in its old form, so a run whose two readings differ is evidence about neither and is not kept.
+    tree_before = content_tree()
+    if a.reuse_green:
+        prior = reusable_green(tree_before, green_runs())
+        if prior:
+            print("prun: a green FULL run is recorded for this exact content (tree %s, %s, %s "
+                  "distinct, %ss wall) — not re-running it.\n  It does not see gitignored files or "
+                  "the machine; a record older than %dh is not reused."
+                  % (tree_before[:12],
+                     datetime.datetime.fromtimestamp(prior["at"]).isoformat(timespec="seconds"),
+                     prior.get("distinct", "?"), prior.get("wall_sec", "?"), GREEN_MAX_AGE // 3600))
+            return 0
+        print("prun: no green full run is recorded for this content%s — running the suite." %
+              ("" if tree_before else " (the content could not be fingerprinted here)"))
     jobs = a.jobs or (os.cpu_count() or 4)
     groups = sections()
     secs = [n for _t, ns in groups for n in ns]
@@ -296,7 +420,14 @@ def main():
     # that lost a shard has not gated the paths that shard covered.
     # `below` joins the exit condition: a floor that reports and returns 0 is a floor `verify`
     # never reads, and verify's whole input from this runner is the exit code.
-    return 1 if (failed or silent or below) else 0
+    code = 1 if (failed or silent or below) else 0
+    if code == 0 and tree_before:
+        if content_tree() == tree_before:
+            remember_green(tree_before, distinct, wall, started=t0)
+        else:
+            print("  content CHANGED during the run, so this green is not recorded for reuse: "
+                  "what passed is no longer what is here.")
+    return code
 
 
 if __name__ == "__main__":

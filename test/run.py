@@ -16203,9 +16203,19 @@ def main():
     def _prun_exit_terms():
         for _n in ast.walk(ast.parse(_prun)):
             if isinstance(_n, ast.FunctionDef) and _n.name == "main":
+                # The verdict is now assigned to `code` (so a green run can be recorded before it
+                # is returned) and returned BY NAME, so a returned name is followed to the
+                # expression assigned to it. Following the name, not reading every assignment: an
+                # earlier `distinct, total = ..., passed + failed` also mentions `failed`.
+                _assigned = {_a.targets[0].id: _a.value for _a in ast.walk(_n)
+                             if isinstance(_a, ast.Assign) and len(_a.targets) == 1
+                             and isinstance(_a.targets[0], ast.Name)}
                 for _r in ast.walk(_n):
                     if isinstance(_r, ast.Return) and _r.value is not None:
-                        _names = {x.id for x in ast.walk(_r.value) if isinstance(x, ast.Name)}
+                        _v = _r.value
+                        if isinstance(_v, ast.Name) and _v.id in _assigned:
+                            _v = _assigned[_v.id]
+                        _names = {x.id for x in ast.walk(_v) if isinstance(x, ast.Name)}
                         if "below" in _names or "failed" in _names:
                             return _names
         return set()
@@ -16250,6 +16260,121 @@ def main():
     check("...and the note is CONDITIONAL on the totals disagreeing, so a run with no duplication "
           "does not print a caveat about duplication it does not have",
           "if total != distinct:" in source_flat(_prun))
+
+    print("a green full run is reused only for the content it ran on (prun --reuse-green):")
+    # lamp's publish gate re-ran the whole suite serially on the commit verify had just passed, and
+    # the release step grew to a 12-minute median. --reuse-green lets it stand on that run instead —
+    # and ONLY on a full run over identical content, so a commit verify checked by section still
+    # runs the whole suite at release. Driven in a real repository, because the fingerprint is git's.
+    _cg = _prun_mod.content_tree
+    with tempfile.TemporaryDirectory() as _gd:
+        _g = lambda *a: subprocess.run(["git", *a], cwd=_gd, capture_output=True, text=True)
+        _g("init", "-q")
+        _g("config", "user.email", "t@t"); _g("config", "user.name", "t")
+        with open(os.path.join(_gd, ".gitignore"), "w") as _f:
+            _f.write("local.json\n")
+        with open(os.path.join(_gd, "a.py"), "w") as _f:
+            _f.write("x = 1\n")
+        _g("add", "-A"); _g("commit", "-qm", "c")
+        _t0 = _cg(_gd)
+        _head_tree = _g("rev-parse", "HEAD^{tree}").stdout.strip()
+        check("a clean tree's fingerprint IS its commit's tree, so a run recorded before the commit "
+              "is found again by the release of that commit",
+              bool(_t0) and _t0 == _head_tree)
+        with open(os.path.join(_gd, "a.py"), "w") as _f:
+            _f.write("x = 2\n")
+        _t_edit = _cg(_gd)
+        _staged = _g("diff", "--cached", "--name-only").stdout
+        check("...an EDITED file changes it, and taking it leaves the real index alone — nothing the "
+              "person staged or did not stage moves",
+              _t_edit and _t_edit != _t0 and _staged == "")
+        # RACY-CLEAN, PINNED RATHER THAN WAITED FOR. A same-size edit whose stat matches the index
+        # entry is told apart only by git comparing the file's mtime with the INDEX FILE's mtime.
+        # The fingerprint once seeded its index copy with copyfile, which gave the copy a fresh
+        # mtime and disarmed that check: 2 stale fingerprints in 40 natural tries, and the check
+        # above flaked on it. Here the race is constructed, so it fails every time instead of 5%.
+        # The entry is staged with an mtime 100s back, so git does not smudge it as racy while
+        # writing; then the edit keeps its size and gets that same mtime back, and the index file
+        # is stamped with it too: identical stat, and only the index-mtime comparison can tell.
+        _ap = os.path.join(_gd, "a.py")
+        _past = time.time() - 100
+        with open(_ap, "w") as _f:
+            _f.write("x = 1\n")
+        os.utime(_ap, (_past, _past))
+        _g("add", "a.py")
+        with open(_ap, "w") as _f:
+            _f.write("x = 3\n")
+        os.utime(_ap, (_past, _past))
+        os.utime(os.path.join(_gd, ".git", "index"), (_past, _past))
+        check("...and a same-size edit with an unchanged mtime, made in the same second the index "
+              "was written, still changes it — git's racy-clean check needs the index copy to keep "
+              "the index's own mtime", _cg(_gd) not in (None, _t0))
+        with open(os.path.join(_gd, "a.py"), "w") as _f:
+            _f.write("x = 1\n")
+        with open(os.path.join(_gd, "new.py"), "w") as _f:
+            _f.write("y = 1\n")
+        check("...an UNTRACKED file changes it too: the suite runs what is on disk, not what is "
+              "committed", _cg(_gd) not in (None, _t0))
+        os.remove(os.path.join(_gd, "new.py"))
+        with open(os.path.join(_gd, "local.json"), "w") as _f:
+            _f.write("{}\n")
+        check("...while a gitignored file does NOT — the documented blind spot, pinned so it stays "
+              "documented rather than discovered", _cg(_gd) == _t0)
+        os.makedirs(os.path.join(_gd, "sub"))
+        check("...and a directory that is not a repository's TOP level has no fingerprint, rather "
+              "than borrowing the enclosing repository's (the sweep's tree has no .git at all)",
+              _cg(os.path.join(_gd, "sub")) is None)
+    with tempfile.TemporaryDirectory() as _nd:
+        check("...nor does a directory outside any repository: unknown is None, never a hash",
+              _cg(_nd) is None)
+
+    _ru = _prun_mod.reusable_green
+    _T = "a" * 40
+    _now = 1_000_000.0
+    check("a green run recorded for this tree is reused",
+          (_ru(_T, [{"tree": _T, "at": _now - 60}], now=_now) or {}).get("tree") == _T)
+    check("...but not for a DIFFERENT tree — the whole point is that what ships is what passed",
+          _ru(_T, [{"tree": "b" * 40, "at": _now - 60}], now=_now) is None)
+    check("...nor when the record is older than the age bound, which is what limits the machine "
+          "drift (interpreter, gh, bash) the fingerprint cannot see",
+          _ru(_T, [{"tree": _T, "at": _now - _prun_mod.GREEN_MAX_AGE - 1}], now=_now) is None)
+    check("...nor for an UNKNOWN tree, however the record reads — None must never match a record "
+          "that happens to hold None or nothing",
+          _ru(None, [{"tree": None, "at": _now}], now=_now) is None
+          and _ru("", [{"tree": "", "at": _now}], now=_now) is None)
+    check("...nor for a record whose time is not a number, or lies in the future",
+          _ru(_T, [{"tree": _T, "at": "yesterday"}], now=_now) is None
+          and _ru(_T, [{"tree": _T, "at": _now + 3600}], now=_now) is None)
+    with tempfile.TemporaryDirectory() as _rd:
+        _rp = os.path.join(_rd, "green.json")
+        check("an ABSENT or unreadable record is no record — the answer to not knowing is to run",
+              _prun_mod.green_runs(_rp) == [])
+        with open(_rp, "w") as _f:
+            _f.write("{not json")
+        check("...including a corrupt one", _prun_mod.green_runs(_rp) == [])
+        _prun_mod.remember_green(_T, 2900, 380.0, path=_rp, started=_now)
+        _prun_mod.remember_green(_T, 2901, 390.0, path=_rp, started=_now + 5)
+        for _i in range(_prun_mod.GREEN_KEEP + 3):
+            _prun_mod.remember_green("%040x" % _i, 1, 1.0, path=_rp, started=_now)
+        _kept = _prun_mod.green_runs(_rp)
+        check("remember_green round-trips through the file, keeps one entry per tree and only the "
+              "newest %d" % _prun_mod.GREEN_KEEP,
+              len(_kept) == _prun_mod.GREEN_KEEP and len({r["tree"] for r in _kept}) == len(_kept))
+    # main() runs the whole suite, so the two rules that live in it are read from its source, by
+    # the parser: a green is recorded only on a passing exit, and only when the content did not
+    # move during the run.
+    _main_src = source_flat(_prun)
+    check("main records a green only on a passing exit, and only when the content after the run is "
+          "the content before it — a file edited mid-run was checked in its old form",
+          "if code == 0 and tree_before:" in _main_src
+          and "if content_tree() == tree_before:" in _main_src
+          and "content CHANGED during the run" in _prun)
+    check("...and --reuse-green returns before any shard starts, but only on a record that "
+          "reusable_green accepted for the fingerprint taken BEFORE the run",
+          "prior = reusable_green(tree_before, green_runs())" in _main_src
+          and _main_src.index("prior = reusable_green(") < _main_src.index("groups = sections()"))
+    check("the reuse record is gitignored: it is a fact about this machine's runs, not the code",
+          "test/.green-runs.json" in read_or_empty(os.path.join(REPO, ".gitignore")).splitlines())
 
     _msrc = open(os.path.join(REPO, "test", "mutation_sweep.py")).read()
     # ASKING THE SWEEP WHAT IT DOES MUST NOT COST AN HOUR. It parsed no arguments at all, so

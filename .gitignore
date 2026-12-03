@@ -45,5 +45,8 @@ NEXT_SESSION.md
 # per-machine section wall times, written by test/prun.py --time. A balance hint,
 # not a fact about the code: it is measured on ONE box and is wrong on every other.
 test/.section-times.json
+# green full runs recorded by test/prun.py against the content they ran on, so a release gate
+# can stand on the run verify just did (prun --reuse-green). Per machine, like the line above.
+test/.green-runs.json
 test/sweep-sections.json
 test/sweep-killers.json

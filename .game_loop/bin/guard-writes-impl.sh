@@ -2401,7 +2401,8 @@ for w in d["writes"]:
     if w["grant"]:
         print("  covered    %s on %s (gh_standing_writes: %s)%s" % (w["act"], w["repo"], w["grant"], via))
     else:
-        print("  NOT COVERED %s on %s (%s)%s" % (w["act"], w["repo"] or "an unknown repo", w["repo_why"], via))
+        sends = ("\n              it sends %s: %s" % (w["method"], w["method_why"])) if w.get("method_why") else ""
+        print("  NOT COVERED %s on %s (%s)%s%s" % (w["act"], w["repo"] or "an unknown repo", w["repo_why"], sends, via))
 if d["policy_errors"]:
     print("")
     print("gh_standing_writes IS SET AND REFUSED WHOLE, so none of it applies:")
@@ -2416,8 +2417,9 @@ door refuses the identical action and asks for a hatch; this one used to let it 
 which made the log read as MORE controlled than the tool actually was — every MCP call carried the
 human's words, and the shell equivalent carried nothing.
 
-READS ARE UNTOUCHED: gh issue list, gh pr view, gh pr checks, gh api without -X. Only the verbs
-somebody else can see are here. EVERY write in the command must be covered, not only the first.
+READS ARE UNTOUCHED: gh issue list, gh pr view, gh pr checks, and a gh api that sends GET. Note gh
+api POSTs when given -f/-F fields or an --input body and no --method, and a graphql mutation is a
+write; -X GET keeps fields a read. Only the verbs somebody else can see are here. EVERY write in the command must be covered, not only the first.
 A gh call that a python, node, ruby or perl program in this command STARTS is a write here too, one
 per call site: a call inside a loop is ONE act, so the grant it spends covers every pass of it.
 

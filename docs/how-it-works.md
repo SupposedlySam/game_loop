@@ -462,7 +462,18 @@ safety.
 The same act the MCP guard gates can be done with `gh`: an issue comment, a PR merge, a POST through
 `gh api`. The write guard refuses those at COMMAND POSITION (not in prose: this project writes the
 phrase `gh issue comment` constantly) and opens each one with the same hatch, `authorize --path
-"gh issue comment"`. Reads (`list`, `view`, `checks`, `gh api` with no method) are free.
+"gh issue comment"`. Reads (`list`, `view`, `checks`, a `gh api` that sends GET) are free.
+
+**A `gh api` write is judged by the method gh SENDS, not by `-X` alone.** gh POSTs whenever it is
+given fields (`-f`, `-F`) or an `--input` body and no `--method` ("POST if any parameters were
+added", `gh api --help`), so `gh api repos/o/r/issues/1/comments -f body=x` posts a comment with no
+`-X` anywhere, and the door used to pass it as a read. Now any method but GET, HEAD and OPTIONS is a
+write, a method held in a variable included, and `-X GET` keeps fields a read (the help's way to send
+them as a query string). `graphql` is posted for reads too, so there it is the query that decides: a
+`mutation` is a write, and so is a query the door cannot read (`@file`, `--input`, a `$VAR`, a field
+a program builds at runtime). A quoted value that spans lines is read whole for the gh command it
+belongs to. The refusal says how the method was read (`it sends POST: fields (-f/-F) and no
+--method`).
 
 **Every outward piece of a command is judged, not the first.** The reader used to stop at its first
 hit, so a grant for one comment carried whatever was chained behind it, a repo delete included. A

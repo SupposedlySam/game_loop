@@ -2039,6 +2039,21 @@ def main():
             check("...but %s is a READ and stays free — a gate that costs a hatch to look at a "
                   "queue is one people work around" % _what,
                   allowed(wgproj, {"tool_name": "Bash", "tool_input": {"command": _c}}))
+        # gh api POSTs fields when no --method is given, and the door read -X alone.
+        _imp = guard(wgproj, {"tool_name": "Bash", "tool_input": {
+            "command": "gh api repos/o/r/issues/1/comments -f body=x"}})
+        check("refuses a gh api comment POSTed by its -f field with no -X, and says why it is a write "
+              "(gh sends fields as POST)",
+              denied(_imp) and "it sends POST: fields (-f/-F) and no --method" in _imp.stdout)
+        check("...and a graphql mutation, though graphql is posted for reads too",
+              denied(guard(wgproj, {"tool_name": "Bash", "tool_input": {"command":
+                  "gh api graphql -f query='mutation{closeIssue(input:{issueId:\"x\"}){clientMutationId}}'"}})))
+        check("...while a graphql QUERY over several lines and -X GET with fields stay free (the "
+              "control: the fix must not make every gh api a write)",
+              allowed(wgproj, {"tool_name": "Bash", "tool_input": {"command":
+                  "gh api graphql -f query='\nquery {\n  viewer { login }\n}\n'"}})
+              and allowed(wgproj, {"tool_name": "Bash", "tool_input": {"command":
+                  "gh api -X GET search/issues -f q=x"}}))
         # THE CASE THAT SEPARATES THIS FROM deploy_verbs, which matches its verbs in PROSE. That is
         # right for a publish (missing a nested real one is the expensive direction) and wrong here:
         # `gh issue comment` is a phrase this project writes constantly — it blocked a grep of the
@@ -2166,6 +2181,9 @@ def main():
                   not denied(_gh("gh issue close 5", cwd=_ghrepo)))
             check("...from a repos/<owner>/<name>/ endpoint for a mutating gh api",
                   not denied(_gh("gh api -X POST repos/Own/Mine/issues/5/comments -f body=x")))
+            check("...and a POST gh sends because of its fields, with no -X, is the same POST to the "
+                  "same grant",
+                  not denied(_gh("gh api repos/Own/Mine/issues/5/comments -f body=x")))
             _other = _gh("gh issue comment 5 -R someone/else -b x")
             check("a write to ANOTHER repo is not covered — the grant names one repository, "
                   "and the refusal says which repo it read and how",
@@ -10502,6 +10520,45 @@ def main():
           "the typed write is still found, and the failure is named",
           [w["act"] for w in _gerr["writes"]] == ["gh issue close"]
           and "ZeroDivisionError" in (_gerr.get("spawn_error") or ""))
+
+    print("gh api's method is what gh SENDS, not only what -X says (_gh_api_method):")
+    # FOUND WHILE VERIFYING #152, from `gh api --help` (2.102.0): "The default HTTP request method is
+    # GET normally and POST if any parameters were added." The door looked for -X alone, so a comment
+    # POSTed with `-f body=x` and no -X was read as a read and passed with no grant at all. Measured
+    # before the fix: gh_outward_writes found 0 writes in the first five shapes below.
+    _gm = lambda c: [(w["method"], w["method_why"]) for w in _um.gh_outward_writes(c, "/r", {})]
+    for _c, _want, _what in (
+            ("gh api repos/o/r/issues/1/comments -f body=x", "POST", "a -f field and no -X"),
+            ("gh api repos/o/r/issues/1/comments -F body=@f.md", "POST", "a -F field from a file"),
+            ("gh api repos/o/r/rulesets --input file.json", "POST", "an --input body and no -X"),
+            ("gh api -XPOST repos/o/r/issues", "POST", "-XPOST, glued as pflag accepts it"),
+            ("gh api --method=PATCH repos/o/r/issues/1", "PATCH", "--method=PATCH"),
+            ("gh api -X \"$M\" repos/o/r/issues", "$M", "a method held in a variable"),
+            ("gh api graphql -f query='mutation{closeIssue(input:{issueId:\"x\"}){clientMutationId}}'",
+             "POST", "a graphql mutation"),
+            ("gh api graphql -f query='\nmutation {\n  closeIssue(input:{issueId:\"x\"}) { clientMutationId }\n}\n'",
+             "POST", "a graphql mutation written over several lines, which the newline split cuts"),
+            ("gh api graphql -F query=@q.graphql", "POST", "a graphql query from a file it cannot read"),
+            ("gh api graphql -f query=\"$Q\"", "POST", "a graphql query held in a variable"),
+            ("gh api graphql --input q.json", "POST", "a graphql document from --input"),
+            ("gh api repos/o/r/issues/1/comments -f body='line1\nline2; still body' && echo done",
+             "POST", "a multi-line body whose second line holds a ;")):
+        _r = _gm(_c)
+        check("a gh api WRITE is found through %s, with how its method was read" % _what,
+              [m for m, _ in _r] == [_want] and all(why for _, why in _r))
+    check("...while what gh sends as GET stays a read: no method, -q, -X GET with fields (the help's "
+          "own way to send fields as a query string), and graphql queries on one line or several",
+          all(_gm(_c) == [] for _c in (
+              "gh api repos/o/r/issues", "gh api repos/o/r/issues -q .[0]",
+              "gh api -X GET search/issues -f q=x",
+              "gh api graphql -f query='query{viewer{login}}'",
+              "gh api graphql -f query='\nquery {\n  viewer { login }\n}\n'")))
+    check("a graphql call an inline program starts with a field built at runtime is judged a write: "
+          "that field may be the query",
+          [w["method_why"] for w in _um.gh_door(
+              "python3 - <<'PY'\nimport subprocess\nsubprocess.run(['gh', 'api', 'graphql', '-f', "
+              "'query=' + q])\nPY", "/r", {})["writes"]]
+          == ["a graphql field built at runtime, which may be the query"])
 
     _rs = _um.retry_spent
     _rs1, _rsm = _rs({}, "cmd", 1000.0)

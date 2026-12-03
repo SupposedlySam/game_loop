@@ -1001,6 +1001,15 @@
       "change": "The outward-GitHub gate now reads inline python/node/ruby/perl programs (here-doc, -c, -e) for the processes they start, and judges a literal gh command there exactly as a typed one: same verbs, repo reading, standing grants and authorize hatch. The refusal names the call (`started by subprocess.run() in the python program, line 2`). A command built at runtime is not judged and is WARNED about, not refused. The deny header lost its 'at command position' qualifier.",
       "consequence": "A script that shells out to a gh write verb (or gh api with a mutating method) is now refused without a grant, and an authorize grant is SPENT by it. One act per call site: a call inside a loop is one act, so a one-use grant covers the whole loop. A spawn given its own env= or a runtime cwd= has no readable repo and is never covered by a standing grant; authorize it per use.",
       "why_it_qualifies": "the same command that passed before is now refused. A consumer, #152: holding a grant for one gh api PATCH, they ran three through subprocess.run in a python here-doc; none was refused and the grant was never spent."
+    },
+    {
+      "seq": 108,
+      "sha": "(this commit)",
+      "notice": true,
+      "verb": "gh door (write guard): gh api without -X",
+      "change": "A gh api call is now judged by the method gh SENDS: fields (-f/-F) or an --input body with no --method is a POST, any method but GET/HEAD/OPTIONS is a write (a method in a variable included), and -XPOST/--method=PATCH spellings are read. For graphql the query decides: a mutation, or a query the door cannot read (@file, --input, a $VAR, a runtime field), is a write. -X GET with fields stays a read. The refusal says how the method was read.",
+      "consequence": "`gh api <endpoint> -f key=value` with no -X, which passed as a read before, is now refused without a grant, and an authorize grant for `gh api` is spent by it. A gh_standing_writes \"api\" grant covers it as the POST it is. A graphql query read from a file or variable now needs a grant even when it only reads; inline the query to keep it free.",
+      "why_it_qualifies": "commands that passed are now refused. Found while verifying #152: gh api --help (2.102.0) says the method is POST whenever parameters are added, so comments went out through gh api -f with no grant."
     }
   ],
   "schema": 1

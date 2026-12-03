@@ -3020,7 +3020,15 @@ GH_OUTWARD = {
 # (which belongs to no repo, so a repo scope cannot cover it). `gh api -X DELETE` is the same delete.
 GH_STANDING_NEVER_NOUNS = frozenset({"repo", "release", "gist"})
 GH_STANDING_NEVER_VERBS = frozenset({"delete", "transfer"})
-_GH_API_MUTATING = re.compile(r"(?:^|\s)(?:-X|--method)(?:\s+|=)(POST|PUT|PATCH|DELETE)\b", re.I)
+# The methods that only READ. Anything else gh is told to send -- POST, PUT, PATCH, DELETE, or a
+# method spelled at runtime -- is a write: an unknown is judged as the costly thing, never the free one.
+_GH_API_READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+_GH_API_FIELD_FLAGS = frozenset({"-f", "--raw-field", "-F", "--field"})
+# A graphql query this names a mutation. Read anywhere in the document, not only at its start: a
+# document can open with a comment or a fragment, and a read wrongly refused costs one authorize,
+# where a mutation wrongly passed costs a write nobody named.
+_GQL_MUTATION = re.compile(r"\bmutation\b")
+_SHELL_VAR_ONLY = re.compile(r"^\$(?:\w+|\{\w+\})$")
 # `gh api` flags that take a value, so the value is not mistaken for the endpoint.
 _GH_API_VALUE_FLAGS = frozenset({"-X", "--method", "-F", "--field", "-f", "--raw-field", "-H",
                                  "--header", "--input", "-q", "--jq", "-t", "--template",
@@ -3071,6 +3079,83 @@ def _gh_cwd_repo(cwd):
     if not slugs:
         return None, "no GitHub remote in " + cwd
     return None, "%d GitHub remotes in %s and no gh set-default" % (len(slugs), cwd)
+
+
+def _gh_api_method(argv):
+    """(method, why) for a `gh api` argv: the HTTP method it SENDS when that is a write, with how it
+    was read, else (None, None) for a read.
+
+    THE METHOD IS NOT ONLY WHAT -X SAYS. Found while verifying #152, from `gh api --help` (2.102.0):
+    "The default HTTP request method is GET normally and POST if any parameters were added." So
+    `gh api repos/o/r/issues/1/comments -f body=x` POSTs a comment with no -X anywhere, and this door
+    read it as a read because it looked for -X alone. A body from --input is a write the same way
+    (the help's own rulesets example creates one with no -X). -X GET with fields is still a read:
+    the help names it as the way to send fields as a query string.
+
+    GRAPHQL IS ALWAYS POSTED and reads and writes alike, so its method says nothing. It is a write
+    when its query names a mutation, or when the query cannot be read here (a file, stdin, an
+    --input body, a variable): unknown is judged as the write."""
+    explicit, fields, body = None, [], False
+    i = 2
+    while i < len(argv):
+        a = argv[i]
+        nxt = argv[i + 1] if i + 1 < len(argv) else ""
+        flag, eq, val = a.partition("=") if a.startswith("--") else (a, "", "")
+        if flag in ("-X", "--method"):
+            explicit = val if eq else nxt
+        elif a.startswith("-X") and len(a) > 2:
+            explicit = a[2:]                                    # -XPOST, as pflag accepts it
+        elif flag in _GH_API_FIELD_FLAGS:
+            fields.append(val if eq else nxt)
+        elif a[:2] in ("-f", "-F") and len(a) > 2:
+            fields.append(a[2:])                                # -fbody=x
+        elif flag == "--input":
+            body = True
+        if flag in _GH_API_VALUE_FLAGS and not eq:
+            i += 2
+        else:
+            i += 1
+    if (_gh_api_endpoint(argv) or "").strip("/") == "graphql":
+        if body:
+            return "POST", "a graphql document from --input, which cannot be read here"
+        for f in fields:
+            if f == _RUNTIME:
+                return "POST", "a graphql field built at runtime, which may be the query"
+            key, _, q = f.partition("=")
+            if key != "query":
+                continue
+            if q.startswith("@"):
+                return "POST", "a graphql query read from %s, which cannot be read here" % (q[1:] or "a file")
+            if _SHELL_VAR_ONLY.match(q):
+                return "POST", "a graphql query held in %s, which cannot be read here" % q
+            if _GQL_MUTATION.search(q):
+                return "POST", "a graphql mutation"
+        return None, None
+    if explicit is not None:
+        m = explicit.upper()
+        return (None, None) if m in _GH_API_READ_METHODS else (m, "-X " + explicit)
+    if body:
+        return "POST", "a body from --input and no --method, which gh sends as POST"
+    if fields:
+        return "POST", "fields (-f/-F) and no --method, which gh sends as POST"
+    return None, None
+
+
+def _gh_piece_argv(command, start):
+    """The argv of the simple command at offset START of COMMAND, read QUOTE-AWARE to its first
+    unquoted ; | & or newline. gh_outward_writes splits on every newline, so a quoted multi-line value
+    (a graphql query, a comment body) is cut in two and its first half does not parse. Read here
+    only for that piece, never the whole command: a here-doc body further on is not shell, and one
+    apostrophe in it would swallow every command after it. Raises ValueError on an unbalanced quote."""
+    lx = shlex.shlex(_unquoted_newlines_to_semis(command[start:]), posix=True, punctuation_chars=";&|")
+    lx.whitespace_split = True
+    lx.commenters = ""
+    argv = []
+    for tok in lx:
+        if tok and set(tok) <= set(";&|"):
+            break
+        argv.append(tok)
+    return argv
 
 
 def _gh_api_endpoint(argv):
@@ -3139,7 +3224,8 @@ def gh_outward_writes(command, cwd, env=None, opaque=None):
     given, is why no piece's repo can be read (a process an interpreter starts with an environment
     or directory of its own): each write is still found, and its repo is None with that reason.
 
-    Each is {"act", "noun", "verb", "method", "repo", "repo_why"}. `act` is the name a hatch grant
+    Each is {"act", "noun", "verb", "method", "method_why", "repo", "repo_why"}; `method` is what a
+    `gh api` write sends (see _gh_api_method) and `method_why` how that was read. `act` is the name a hatch grant
     carries ("gh issue comment", "gh api (mutating method)"); `repo` is "owner/name" or None, and
     `repo_why` says how it was read, or why it could not be. Read in gh's own order: --repo/-R, then
     GH_REPO (on the command, then in the environment), then the repo the cwd resolves to. A `cd`
@@ -3147,11 +3233,16 @@ def gh_outward_writes(command, cwd, env=None, opaque=None):
     env = os.environ if env is None else env
     out = []
     moved = False
-    for piece in re.split(r"(?:\|\||&&|[;|&\n])", command or ""):
+    command = command or ""
+    starts = [0] + [m.end() for m in re.finditer(r"\|\||&&|[;|&\n]", command)]
+    for start, piece in zip(starts, re.split(r"(?:\|\||&&|[;|&\n])", command)):
         try:
             argv = shlex.split(piece)
         except ValueError:
-            argv = piece.split()
+            try:
+                argv = _gh_piece_argv(command, start)
+            except ValueError:
+                argv = piece.split()
         assigns = {}
         while argv and _GH_ENV_ASSIGN.match(argv[0]):
             k, v = _GH_ENV_ASSIGN.match(argv[0]).groups()
@@ -3164,12 +3255,11 @@ def gh_outward_writes(command, cwd, env=None, opaque=None):
             continue
         noun = argv[1]
         verb = argv[2] if len(argv) > 2 else ""
-        method = None
+        method = method_why = None
         if noun == "api":
-            mm = _GH_API_MUTATING.search(piece)
-            if not mm:
+            method, method_why = _gh_api_method(argv)
+            if not method:
                 continue
-            method = mm.group(1).upper()
             act = "gh api (mutating method)"
         elif verb in GH_OUTWARD.get(noun, ()):
             act = "gh %s %s" % (noun, verb)
@@ -3177,7 +3267,7 @@ def gh_outward_writes(command, cwd, env=None, opaque=None):
             continue
         repo, why = (None, opaque) if opaque else _gh_target(argv, noun, assigns, env, cwd, moved)
         out.append({"act": act, "noun": noun, "verb": verb, "method": method,
-                    "repo": repo, "repo_why": why})
+                    "method_why": method_why, "repo": repo, "repo_why": why})
     return out
 
 

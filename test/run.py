@@ -491,6 +491,19 @@ def in_order(hay, first, second):
 
 
 def main():
+    # THE SUITE'S OWN PROCESS DOES NOT CARRY AN INHERITED GAME_LOOP_HOME. _env() scrubs it from
+    # everything spawned, but several sections load _gl_impl IN-PROCESS, and a module resolves its
+    # home from os.environ at load. Run from a hook or a trigger that exports it (lamp's release
+    # gate, run from `confidence --mark`), the limit-probe section's record_context_window wrote
+    # into the REAL repo's .game_loop/probe and then read the sandbox's, which was empty: a
+    # FileNotFoundError, a shard that never reported, a release refused.
+    #
+    # The serial order hid it. The notify section pops GAME_LOOP_HOME from os.environ in its own
+    # `finally`, and it runs before the probe section, so a serial run was clean BY ACCIDENT OF
+    # ORDER — the first parallel release took the shard without notify and found it. Popped here,
+    # above section zero, it holds for every subset and every order. Sections that mean to set it
+    # still do, and pop it again themselves.
+    os.environ.pop("GAME_LOOP_HOME", None)
     proj = make_sandbox()
     # Sandboxes a section built for ITSELF. Torn down with the shared one; see _own().
     detached = []
@@ -25374,6 +25387,21 @@ def main():
           and 0 < _sub.stdout.count("  ok   ") < 400)
     check("...and it names what it skipped, because a subset gates on less than the whole",
           "skipped." in _sub.stdout and "not the filesystem" in _sub.stdout)
+    # An EXPORTED GAME_LOOP_HOME (lamp's release gate runs inside `confidence --mark`, under the
+    # hooks' environment) reached the in-process loads of a shard that did not include the notify
+    # section, the one that happened to pop it: the limit probe wrote into the home it inherited.
+    # The probe section ALONE is the shard that failed; run it with a home it must not touch.
+    with tempfile.TemporaryDirectory() as _gh:
+        _hp = subprocess.run(
+            [sys.executable, _rp, "--section",
+             "the limit probe: a reading on a host that renders no statusline"],
+            capture_output=True, text=True, cwd=REPO, timeout=300,
+            env=dict(os.environ, GAME_LOOP_HOME=_gh))
+        _touched = [os.path.join(d, f) for d, _, fs in os.walk(_gh) for f in fs]
+        check("an INHERITED GAME_LOOP_HOME reaches no section, whatever ran before it: the limit "
+              "probe run alone under a foreign home passes and writes nothing there",
+              _hp.returncode == 0 and re.search(r"\n\d+ passed, 0 failed", _hp.stdout)
+              and _touched == [])
 
     # The bug this file shipped for exactly one revision: main() ends by REPORTING, and those
     # statements sit inside the LAST section's range. Pruned away, main() fell off the end returning

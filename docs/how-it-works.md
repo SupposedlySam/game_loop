@@ -494,8 +494,22 @@ did nothing is the half somebody relied on. Each standing write is logged as `st
 with the repo, the grant and how the repo was read. The key is a nested object, so a later config
 layer replaces one repo's list rather than adding to it.
 
-What it cannot see: a `gh` call nested in an interpreter argument (`bash -c`), and a repo `gh`
-resolves differently from this reading. The reading follows gh's documented order; it does not ask gh.
+**A `gh` call an inline program starts is a write too (#152).** A consumer held a grant for one
+`gh api` PATCH and ran three, each through `subprocess.run(["gh", "api", "-X", "PATCH", …])` in a
+python here-doc: none was refused, and none spent the grant. The python, node, ruby and perl
+programs a command hands its interpreter as text are now read for the processes they start
+(`interpreter_spawns`, in the grammar `interpreter_writes` already reads them in), and a literal
+command is judged exactly as one typed at the prompt: same verbs, same repo reading, same standing
+grants and hatch. The refusal names the call that starts it. It counts one act per **call site**,
+so a call inside a loop is one act and the grant it spends covers every pass. A spawn given its own
+`env=` or a non-literal `cwd=` has no readable repo, so it is never standing. A command built at
+runtime (`subprocess.run(cmd)`, `["gh", verb, …]`) cannot be judged, and the write guard **warns**
+about it rather than refusing every script that shells out.
+
+What it cannot see: a `gh` call nested in `bash -c` or a substitution at the prompt, a process
+started by a call missing from the spawn tables, a program read from a file (`python3 x.py`), and a
+repo `gh` resolves differently from this reading. The reading follows gh's documented order; it does
+not ask gh.
 
 ### The shell gate — checks on a Bash command, hosted by `limitgate`
 

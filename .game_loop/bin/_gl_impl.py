@@ -3133,9 +3133,11 @@ def _gh_target(argv, noun, assigns, env, cwd, moved):
     return _gh_cwd_repo(cwd)
 
 
-def gh_outward_writes(command, cwd, env=None):
+def gh_outward_writes(command, cwd, env=None, opaque=None):
     """Every outward `gh` write at command position in `command`, in order. Pure apart from asking
-    git which remote `cwd` has, and only when the command names no repo itself.
+    git which remote `cwd` has, and only when the command names no repo itself. `opaque`, when
+    given, is why no piece's repo can be read (a process an interpreter starts with an environment
+    or directory of its own): each write is still found, and its repo is None with that reason.
 
     Each is {"act", "noun", "verb", "method", "repo", "repo_why"}. `act` is the name a hatch grant
     carries ("gh issue comment", "gh api (mutating method)"); `repo` is "owner/name" or None, and
@@ -3173,7 +3175,7 @@ def gh_outward_writes(command, cwd, env=None):
             act = "gh %s %s" % (noun, verb)
         else:
             continue
-        repo, why = _gh_target(argv, noun, assigns, env, cwd, moved)
+        repo, why = (None, opaque) if opaque else _gh_target(argv, noun, assigns, env, cwd, moved)
         out.append({"act": act, "noun": noun, "verb": verb, "method": method,
                     "repo": repo, "repo_why": why})
     return out
@@ -3235,13 +3237,26 @@ def gh_door(command, cwd, cfg, env=None):
     """The write guard's whole `gh` verdict, as JSON-able data: {"writes": [...], "standing": bool,
     "policy_errors": [...]}. Each write carries "grant" (the standing grant covering it, or None).
     `standing` is True only when there is at least one write and EVERY write is covered: one
-    uncovered piece sends the whole command to the hatch, where each piece must find its own grant."""
+    uncovered piece sends the whole command to the hatch, where each piece must find its own grant.
+
+    A write a gh call makes from inside an inline interpreter program (interpreter_spawns) is a piece
+    like any other, with `via` naming the call that starts it (#152). Every other write has no `via`.
+    If reading the programs fails, the pieces at command position are still judged, and
+    `spawn_error` says what failed: the shell section of the guard reports the same failure."""
     writes = gh_outward_writes(command, cwd, env)
+    spawn_error = None
+    try:
+        for s in interpreter_spawns(command, cwd)["spawns"]:
+            for w in gh_outward_writes(s["text"], s["cwd"], env, opaque=s["opaque"]):
+                w["via"] = "%s in the %s program, line %d" % (s["call"], s["lang"], s["line"])
+                writes.append(w)
+    except Exception as e:    # a reader bug must not take the command-position door down with it
+        spawn_error = "%s: %s" % (type(e).__name__, e)
     policy, errors = gh_standing_policy(cfg)
     for w in writes:
         w["grant"] = gh_standing_grant(w, policy)
     return {"writes": writes, "standing": bool(writes) and all(w["grant"] for w in writes),
-            "policy_errors": errors}
+            "policy_errors": errors, "spawn_error": spawn_error}
 
 
 # ── interpreter writes: the files inline code writes, read in that code's own grammar ────────────
@@ -3749,6 +3764,246 @@ def interpreter_writes(command, cwd):
         for _v, call, line in unresolved:
             res["unresolved"].append({"lang": p["lang"], "call": call, "line": line})
     res["shell_text"] = "\n".join(lines)
+    return res
+
+
+# ── interpreter spawns: the processes inline code starts, read for the gh door (#152) ──────────
+#
+# THE gh DOOR READ COMMAND POSITION ONLY, so the same outward write moved one layer down walked
+# past it. Reported by a consumer (#152): with a grant for ONE `gh api` PATCH in hand, they ran
+# three PATCHes, each through `subprocess.run(["gh", "api", "-X", "PATCH", ...])` in a python
+# here-doc. None was refused and none spent the grant, so the human's one-use words were never
+# consumed and three writes the human did not name went out. Measured before this: gh_door found 0
+# writes in a python here-doc, a `python3 -c` and a `node -e` that each spawned a gh write.
+#
+# SO THE PROGRAM IS READ FOR WHAT IT RUNS, in the same grammar interpreter_writes reads it for what
+# it writes: Python with ast, node/ruby/perl against a table. A spawned command whose text is a
+# literal becomes shell text, and the gh door judges it exactly as it judges a command typed at the
+# prompt: same verbs, same repo reading, same standing grants, same hatch, one act per call site.
+#
+# WHAT CANNOT BE JUDGED IS SAID, NEVER SKIPPED: a command not written as a literal (the program it
+# runs, a shell line, or the subcommand of a gh call) is UNJUDGED, which the write guard prints as
+# a warning. A warning and not a refusal, as for a write path built at runtime: refusing every
+# `subprocess.run(cmd)` would stop ordinary scripts on a guess. An argument OTHER than those built
+# at runtime is judged with a placeholder, so `gh api -X PATCH <endpoint built at runtime>` is still
+# a PATCH, its repo unknown, and it goes to the hatch.
+#
+# NOT SEEN, each a miss: a call missing from the tables below; a command assembled by eval/exec;
+# a program read from a FILE (`python3 x.py`); one that does not parse (interpreter_writes reports
+# that one as unparsed); and a node call that does not name child_process anywhere in its program,
+# because a bare `exec(` there is far more often RegExp.prototype.exec.
+
+_SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
+_RUNTIME = "<runtime value>"   # stands in for an argument the program builds at runtime
+# Python's process starters: name -> (form, position). "argv": the argument at POSITION is the
+# command, a sequence (an argv) or a string (a shell line). "args": the arguments FROM position on
+# ARE the argv, as os.execl and create_subprocess_exec take them.
+_PY_SPAWNS = {
+    **{"subprocess." + f: ("argv", 0) for f in ("run", "call", "check_call", "check_output",
+                                                "Popen", "getoutput", "getstatusoutput")},
+    "os.system": ("argv", 0), "os.popen": ("argv", 0), "pty.spawn": ("argv", 0),  # theme-word-ok
+    **{"os.exec" + s: ("args", 1) for s in ("l", "le", "lp", "lpe")},
+    **{"os.exec" + s: ("argv", 1) for s in ("v", "ve", "vp", "vpe")},
+    **{"os.spawn" + s: ("args", 2) for s in ("l", "le", "lp", "lpe")},
+    **{"os.spawn" + s: ("argv", 2) for s in ("v", "ve", "vp", "vpe")},
+    "os.posix_spawn": ("argv", 1), "os.posix_spawnp": ("argv", 1),
+    "asyncio.create_subprocess_exec": ("args", 0),
+    "asyncio.create_subprocess_shell": ("argv", 0),
+}
+# The keyword spellings of the command argument, for a call that names it instead of placing it.
+_PY_SPAWN_KW = ("args", "cmd", "command", "argv")
+# Starters that take the child's whole environment positionally: what it holds is not readable
+# from here, and GH_REPO or GH_HOST in it moves the repo gh writes to.
+_PY_SPAWN_ENV = {"os.execle", "os.execlpe", "os.execve", "os.execvpe", "os.spawnle",
+                 "os.spawnlpe", "os.spawnve", "os.spawnvpe", "os.posix_spawn", "os.posix_spawnp"}
+_OPAQUE_ENV = "the program hands gh an environment of its own, which can name another repo"
+_OPAQUE_CWD = "the program starts gh in a directory it chooses at runtime"
+
+
+def _spawn_text(form, value):
+    """(text, why) for one started process. `form` is "line" (value is a shell line or None) or
+    "argv" (value is a list, None for each item built at runtime). `text` is the shell text the gh
+    door judges; when it is None, `why` says what could not be read."""
+    if form == "line":
+        return (value, None) if value is not None else (None, "its command is not a literal")
+    argv = value or [None]
+    if argv[0] is None:
+        return None, "the program it runs is not a literal"
+    head = os.path.basename(argv[0])
+    if head in _SHELLS and len(argv) > 1 and re.match(r"^-[a-z]*c$", argv[1] or ""):
+        if len(argv) < 3 or argv[2] is None:
+            return None, "it hands %s a script that is not a literal" % head
+        return argv[2], None
+    if head == "gh":
+        if None in argv[1:3]:
+            return None, "it runs gh with a subcommand built at runtime"
+        if argv[1] == "api" and any(a is None for p, a in zip(argv, argv[1:])
+                                    if p in ("-X", "--method")):
+            return None, "it runs gh api with a method built at runtime"
+    return shlex.join(_RUNTIME if a is None else a for a in argv), None
+
+
+def python_spawns(code):
+    """Every process a Python program starts through _PY_SPAWNS, as dicts {form, value, call, line,
+    cwd, opaque}: `cwd` is a literal cwd= (None when it passes none), `opaque` says why the gh
+    target cannot be read from here, or is None. Pure; never runs the code. Raises SyntaxError."""
+    tree = ast.parse(code)
+    al = _py_aliases(tree)
+    env = _py_env(tree, al)
+    val = lambda n: None if isinstance(n, ast.Starred) else _py_value(n, al, env)[0]
+    out = []
+    for n in ast.walk(tree):
+        if not isinstance(n, ast.Call):
+            continue
+        name = _py_dotted(n.func, al)
+        if name not in _PY_SPAWNS:
+            continue
+        kind, pos = _PY_SPAWNS[name]
+        kws = {k.arg: k.value for k in n.keywords if k.arg}
+        if kind == "args":
+            form, value = "argv", [val(a) for a in n.args[pos:]]
+        else:
+            node = n.args[pos] if pos < len(n.args) else next(
+                (kws[k] for k in _PY_SPAWN_KW if k in kws), None)
+            if isinstance(node, (ast.List, ast.Tuple)):
+                form, value = "argv", [val(e) for e in node.elts]
+                shell = kws.get("shell")
+                if isinstance(shell, ast.Constant) and shell.value is True:
+                    form, value = "line", value[0] if value else None
+            else:
+                form, value = "line", (val(node) if node is not None else None)
+        opaque = _OPAQUE_ENV if (name in _PY_SPAWN_ENV or "env" in kws) else None
+        cwd = None
+        if "cwd" in kws:
+            cwd = val(kws["cwd"])
+            if cwd is None:
+                opaque = opaque or _OPAQUE_CWD
+        out.append({"form": form, "value": value, "call": name + "()", "line": n.lineno,
+                    "cwd": cwd, "opaque": opaque})
+    return out
+
+
+# node, ruby and perl, by table: (language, call pattern ending where the arguments begin, form).
+# "line": its first argument is a shell line. "prog+list": a program, then an array of its
+# arguments. "auto": one argument is a shell line, several are the argv, as ruby's and perl's
+# system() decide it themselves.  theme-word-ok
+_TABLE_SPAWNS = (
+    ("node", re.compile(r"\b(?P<f>execSync|exec)\s*\("), "line"),
+    ("node", re.compile(r"\b(?P<f>execFileSync|execFile|spawnSync|spawn)\s*\("), "prog+list"),
+    ("ruby", re.compile(r"(?<![.\w])(?P<f>system|exec|spawn)\b\s*\(?"), "auto"),  # theme-word-ok
+    ("ruby", re.compile(r"\b(?P<f>IO\s*\.\s*popen|Open3\s*\.\s*\w+)\s*\(?"), "auto"),
+    ("perl", re.compile(r"(?<![\w$>])(?P<f>system|exec)\b\s*\(?"), "auto"),  # theme-word-ok
+)
+# Command substitution in the language itself: ruby `...` and %x(...), perl `...` and qx(...).
+_TABLE_BACKTICKS = {
+    "ruby": re.compile(r"`(?P<b>[^`]*)`|%x\((?P<p>[^)]*)\)|%x\{(?P<c>[^}]*)\}"),
+    "perl": re.compile(r"`(?P<b>[^`]*)`|\bqx\s*\((?P<p>[^)]*)\)|\bqx\s*\{(?P<c>[^}]*)\}"),
+}
+_TABLE_ITEM = re.compile(r"\s*(?:" + _LIT % (0, 0, 0, 0) + r"|(?P<list>\[))")
+_TABLE_COMMA = re.compile(r"\s*,")
+
+
+def _table_args(code, at):
+    """The leading arguments of a call whose arguments begin at AT: each a str (a literal), a list
+    (an array literal: its items, None for any not a literal) or None (anything else, after which
+    nothing more is read)."""
+    items = []
+    while True:
+        m = _TABLE_ITEM.match(code, at)
+        if not m:
+            items.append(None)
+            return items
+        if m.group("list"):
+            arr, at = [], m.end()
+            while True:
+                e = _TABLE_ITEM.match(code, at)
+                if not e or e.group("list"):
+                    arr.append(None)
+                    break
+                arr.append(_table_literal(e.group("v0")))
+                at = e.end()
+                c = _TABLE_COMMA.match(code, at)
+                if not c:
+                    break
+                at = c.end()
+            items.append(arr)
+            return items    # what follows an array is options, never more of the command
+        items.append(_table_literal(m.group("v0")))
+        at = m.end()
+        c = _TABLE_COMMA.match(code, at)
+        if not c:
+            return items
+        at = c.end()
+
+
+def table_spawns(lang, code):
+    """Every process a node/ruby/perl program starts through _TABLE_SPAWNS or a backtick, shaped as
+    python_spawns' are (no cwd is read from these, so `cwd` is None). Pure."""
+    out = []
+
+    def put(form, value, call, at):
+        out.append({"form": form, "value": value, "call": call,
+                    "line": code.count("\n", 0, at) + 1, "cwd": None, "opaque": None})
+
+    for tlang, pat, form in _TABLE_SPAWNS:
+        if tlang != lang or (lang == "node" and "child_process" not in code):
+            continue
+        for m in pat.finditer(code):
+            args = _table_args(code, m.end())
+            call = re.sub(r"\s+", "", m.group("f")) + "()"
+            first = args[0]
+            if form == "line" or (form == "auto" and len(args) == 1 and not isinstance(first, list)):
+                put("line", first, call, m.start())
+            elif form == "prog+list":
+                rest = args[1] if len(args) > 1 else []
+                put("argv", [first] + (rest if isinstance(rest, list) else [None]), call, m.start())
+            else:
+                put("argv", [a for x in args for a in (x if isinstance(x, list) else [x])],
+                    call, m.start())
+    if lang in _TABLE_BACKTICKS:
+        for m in _TABLE_BACKTICKS[lang].finditer(code):
+            body = next(g for g in (m.group("b"), m.group("p"), m.group("c")) if g is not None)
+            put("line", _table_literal(body), "`…`" if m.group("b") is not None else "qx/%x()",
+                m.start())
+    return out
+
+
+def interpreter_spawns(command, cwd):
+    """The processes the inline interpreter programs in a Bash command start, for the gh door. Pure.
+
+    Returns {spawns: [{text, lang, call, line, cwd, opaque}], unjudged: [{lang, call, line, why}]}.
+    `text` is shell text, judged by gh_outward_writes as a command typed at the prompt is; `cwd` is
+    the directory it runs in, or None; `opaque` is why its gh target cannot be read, or None. A
+    command that does not parse, or a python program that does not, yields nothing here:
+    interpreter_writes reports both, as unparsed."""
+    res = {"spawns": [], "unjudged": []}
+    try:
+        progs, _bodies = interpreter_programs(command, cwd)
+    except ValueError:
+        return res
+    for p in progs:
+        if p["lang"] == "python":
+            try:
+                found = python_spawns(p["code"])
+            except (SyntaxError, ValueError):
+                continue
+        else:
+            found = table_spawns(p["lang"], p["code"])
+        for s in found:
+            text, why = _spawn_text(s["form"], s["value"])
+            if text is None:
+                res["unjudged"].append({"lang": p["lang"], "call": s["call"], "line": s["line"],
+                                        "why": why})
+                continue
+            here, opaque = p["cwd"], s["opaque"]
+            if s["cwd"] is not None:
+                where = os.path.expanduser(s["cwd"])
+                here = where if os.path.isabs(where) else (
+                    os.path.normpath(os.path.join(here, where)) if here else None)
+            if here is None:
+                opaque = opaque or "the program runs in a directory a variable chose"
+            res["spawns"].append({"text": text, "lang": p["lang"], "call": s["call"],
+                                  "line": s["line"], "cwd": here, "opaque": opaque})
     return res
 
 

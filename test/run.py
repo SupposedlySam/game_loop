@@ -2103,6 +2103,30 @@ def main():
               allowed(wgproj, {"tool_name": "Bash", "tool_input": {
                   "command": "gh issue comment 1 -b x; gh issue close 1"}}))
 
+        # #152, END TO END: the same door for a gh write an inline program starts.
+        _sp_cmd = ("python3 - <<'PY'\nimport subprocess\n"
+                   "subprocess.run(['gh', 'api', '-X', 'PATCH', 'repos/o/r/issues/1', '-f', 'body=x'])\nPY")
+        _sp1 = guard(wgproj, {"tool_name": "Bash", "tool_input": {"command": _sp_cmd}})
+        check("the guard refuses a gh api PATCH that a python here-doc starts through subprocess.run, "
+              "and names the call that starts it (#152)",
+              denied(_sp1) and "started by subprocess.run() in the python program, line 2" in _sp1.stdout)
+        gl(wgproj, "authorize", "--path", "gh api", "--again", "test fixture",
+           "--reason", "the human said to, in these words", GAME_LOOP_SESSION="")
+        check("...and a human's grant opens it, through the same hatch as at the prompt",
+              allowed(wgproj, {"tool_name": "Bash", "tool_input": {"command": _sp_cmd}}))
+        check("...and that use SPENT the grant: the reporter's second PATCH is refused, where before "
+              "the grant was never consumed at all",
+              denied(guard(wgproj, {"tool_name": "Bash", "tool_input": {"command": _sp_cmd}})))
+        _sp_warn = guard(wgproj, {"tool_name": "Bash", "tool_input": {"command":
+                         "python3 - <<'PY'\nimport subprocess\nsubprocess.run(cmd)\nPY"}})
+        check("a process started with a command built at runtime is ALLOWED with a warning that "
+              "says the gh gate cannot judge it, rather than refused on a guess or passed in silence",
+              not denied(_sp_warn) and "starts a process the gh gate cannot judge" in _sp_warn.stdout)
+        check("...and a program that starts only reads says nothing at all (the control for that "
+              "warning: it is about what could not be read, not about every subprocess call)",
+              "cannot judge" not in guard(wgproj, {"tool_name": "Bash", "tool_input": {"command":
+                  "python3 -c 'import subprocess; subprocess.run([\"git\", \"status\"])'"}}).stdout)
+
         _cl = os.path.join(wgproj, ".game_loop", "config.local.json")
         _cl_before = open(_cl).read() if os.path.exists(_cl) else None
         _ghrepo = tempfile.mkdtemp(prefix="gameloop-ghrepo-")
@@ -10396,6 +10420,88 @@ def main():
           (_ivw("python3 -c 'open(", "/r")["unparsed"] or [{}])[0].get("lang") == "shell")
     check("a line opening two here-docs is left whole rather than guessed at",
           _ivw("python3 - <<'A' <<'B'\nopen('/a','w')\nA\nB", "/r")["targets"] == [])
+
+    print("a gh call an inline program STARTS goes through the gh door (interpreter_spawns, #152):")
+    # REPORTED BY A CONSUMER (#152): holding a grant for ONE `gh api` PATCH, they ran three, each
+    # through subprocess.run in a python here-doc. The door read command position only, so none
+    # was refused and the grant was never spent. Measured before the fix: gh_door found 0 writes
+    # in each of the python, `python3 -c` and `node -e` shapes below.
+    _gd = lambda c, cwd="/r", cfg=None: _um.gh_door(c, cwd, cfg or {})["writes"]
+    _gacts = lambda c, cwd="/r": [w["act"] for w in _gd(c, cwd)]
+    _gsp = lambda c, cwd="/r": _um.interpreter_spawns(c, cwd)
+    _gw152 = _gd("python3 - <<'PY'\nimport subprocess\nfor n in (1, 2, 3):\n"
+                 "    subprocess.run(['gh', 'api', '-X', 'PATCH', 'repos/o/r/issues/%d' % n])\nPY")
+    check("the reporter's shape: subprocess.run of gh api -X PATCH in a python here-doc is a "
+          "mutating gh write, ONE act for its one call site, with the call that starts it named",
+          [w["act"] for w in _gw152] == ["gh api (mutating method)"]
+          and "subprocess.run() in the python program, line 3" in (_gw152 or [{}])[0].get("via", ""))
+    check("...and its endpoint, built at runtime, leaves the repo UNKNOWN rather than guessed, so "
+          "no standing grant can cover it",
+          (_gw152 or [{}])[0].get("repo", "x") is None)
+    for _c, _what in (
+            ("python3 -c 'import os; os.system(\"gh issue close 3 -R o/r\")'", "os.system's shell line"),  # theme-word-ok
+            ("python3 -c 'import subprocess as sp; sp.run([\"gh issue close 3 -R o/r\"], shell=True)'",
+             "a list with shell=True"),
+            ("python3 -c 'from os import execlp; execlp(\"gh\", \"gh\", \"issue\", \"close\", \"3\")'",
+             "os.execlp's argument-list form, through a from-import"),
+            ("python3 -c 'import asyncio; asyncio.create_subprocess_exec(\"gh\", \"issue\", \"close\", \"3\")'",
+             "asyncio.create_subprocess_exec"),
+            ("python3 -c 'import subprocess; subprocess.run([\"bash\", \"-lc\", \"gh issue close 3\"])'",
+             "a shell handed a literal -c script"),
+            ("python3 -c 'import subprocess; subprocess.Popen(args=[\"gh\", \"issue\", \"close\", \"3\"])'",
+             "Popen with its command as args="),
+            ("node -e 'require(\"child_process\").execSync(\"gh issue close 3\")'", "node execSync"),
+            ("node -e 'const cp = require(\"child_process\"); cp.spawnSync(\"gh\", [\"issue\", \"close\", \"3\"])'",
+             "node spawnSync with an argv array"),
+            ("ruby -e 'system(\"gh\", \"issue\", \"close\", \"3\")'", "ruby system's argv form"),  # theme-word-ok
+            ("ruby -e 'x = `gh issue close 3`'", "a ruby backtick"),
+            ("ruby -e 'x = %x(gh issue close 3)'", "ruby %x()"),
+            ("perl -e 'system(\"gh issue close 3\")'", "perl system's shell line"),  # theme-word-ok
+            ("perl -e 'my $o = qx(gh issue close 3)'", "perl qx()")):
+        check("a spawned gh write is found through %s" % _what, _gacts(_c) == ["gh issue close"])
+    check("READS stay reads and other programs stay other programs: a spawned gh pr view, a git "
+          "status, and node's RegExp exec in a program that never names child_process are not writes",
+          _gd("python3 -c 'import subprocess; subprocess.run([\"gh\", \"pr\", \"view\", \"1\"]); "
+              "subprocess.run([\"git\", \"status\"])'") == []
+          and _gd("node -e '/gh issue close 3/.exec(\"gh issue close 3\")'") == [])
+    _gu = _gsp("python3 - <<'PY'\nimport subprocess\nsubprocess.run(cmd)\n"
+               "subprocess.run(['gh', verb, '1'])\nsubprocess.run(['gh', 'api', '-X', m, 'x'])\n"
+               "subprocess.run(['bash', '-c', script])\nsubprocess.run(['git', 'log', ref])\nPY")
+    check("a command built at runtime is UNJUDGED with its reason, never silently fine: the "
+          "program, a gh subcommand, a gh api method, a shell's -c script",
+          [u["line"] for u in _gu["unjudged"]] == [2, 3, 4, 5]
+          and all(u["why"] for u in _gu["unjudged"]))
+    check("...while a runtime ARGUMENT to a program that is not gh is no warning: git log with a "
+          "runtime ref is judged, and is not a gh write",
+          [s_["line"] for s_ in _gu["spawns"]] == [6])
+    check("perl's interpolated shell line is unjudged rather than taken as the text it spells",
+          len(_gsp("perl -e 'system(\"gh issue close $n\")'")["unjudged"]) == 1)  # theme-word-ok
+    check("the repo is read as at the prompt: --repo names it, and the directory the program "
+          "runs in is the one a literal cd chose",
+          [w["repo"] for w in _gd("python3 -c 'import os; os.system(\"gh issue close 3 -R o/r\")'")]  # theme-word-ok
+          == ["o/r"]
+          and (_gsp("cd /elsewhere && python3 -c 'import os; os.system(\"gh issue close 3\")'")  # theme-word-ok
+               ["spawns"] or [{}])[0].get("cwd") == "/elsewhere")
+    _gop = _gd("python3 -c 'import subprocess; subprocess.run([\"gh\", \"issue\", \"close\", \"3\", "
+               "\"-R\", \"o/r\"], env=e)'")
+    check("a spawn handed its own env= has NO readable repo, even with --repo, because GH_HOST "
+          "or GH_REPO in that environment moves it — never standing",
+          [w["repo"] for w in _gop] == [None] and "environment" in (_gop or [{}])[0].get("repo_why", ""))
+    check("...and a literal cwd= is followed, while one built at runtime makes the repo unknown",
+          (_gsp("python3 -c 'import subprocess; subprocess.run([\"gh\", \"issue\", \"close\", \"3\"], "
+                "cwd=\"sub\")'", "/r")["spawns"] or [{}])[0].get("cwd") == "/r/sub"
+          and (_gsp("python3 -c 'import subprocess; subprocess.run([\"gh\", \"issue\", \"close\", \"3\"], "
+                    "cwd=d)'", "/r")["spawns"] or [{}])[0].get("opaque") is not None)
+    _gsp_real = _um.interpreter_spawns
+    try:
+        _um.interpreter_spawns = lambda c, cwd: 1 / 0
+        _gerr = _um.gh_door("gh issue close 3 -R o/r", "/r", {})
+    finally:
+        _um.interpreter_spawns = _gsp_real
+    check("a spawn reader that CRASHES does not take the command-position door down with it: "
+          "the typed write is still found, and the failure is named",
+          [w["act"] for w in _gerr["writes"]] == ["gh issue close"]
+          and "ZeroDivisionError" in (_gerr.get("spawn_error") or ""))
 
     _rs = _um.retry_spent
     _rs1, _rsm = _rs({}, "cmd", 1000.0)

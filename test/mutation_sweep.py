@@ -2756,6 +2756,28 @@ MUTANTS += [
      ".game_loop/bin/_gl_impl.py::_absent_sentence", '    return ""\n',
      ["the side that lacks it named", "main checkout is named"],
      'PROVISIONAL floor 1, awaiting measurement.', 1),
+    # #152: the gh door reads the processes an inline program starts. Neutered, a gh write moved
+    # one layer down (subprocess.run in a here-doc) walks past the door and leaves its grant unspent.
+    ("interpreter_spawns -> no inline program starts a process: the door is open one layer down",
+     ".game_loop/bin/_gl_impl.py::interpreter_spawns", '    return {"spawns": [], "unjudged": []}\n',
+     ["the reporter's shape", "a spawned gh write is found through"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
+    ("python_spawns -> a python program starts nothing",
+     ".game_loop/bin/_gl_impl.py::python_spawns", "    return []\n",
+     ["the reporter's shape", "os.system's shell line"],  # theme-word-ok
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
+    ("table_spawns -> node, ruby and perl start nothing",
+     ".game_loop/bin/_gl_impl.py::table_spawns", "    return []\n",
+     ["node execSync", "ruby system's argv form"],  # theme-word-ok
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
+    ("_spawn_text -> no started process can be read",
+     ".game_loop/bin/_gl_impl.py::_spawn_text", '    return None, "neutered"\n',
+     ["the reporter's shape", "is UNJUDGED with its reason"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
+    ("_table_args -> no node/ruby/perl call has a literal argument",
+     ".game_loop/bin/_gl_impl.py::_table_args", "    return [None]\n",
+     ["node spawnSync with an argv array", "perl system's shell line"],  # theme-word-ok
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
 ]
 
 

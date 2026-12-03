@@ -2750,6 +2750,12 @@ MUTANTS += [
      "test/run.py::_private_hits", "    return []\n",
      ["word-bounded and case-blind"],
      'PROVISIONAL floor 1, awaiting measurement.', 1),
+    # #151: the sentence that tells a consumer WHICH tree is a release behind. Neutered, the
+    # verdict is still code-drifted, so only the named-side assertions can notice it is gone.
+    ("_absent_sentence -> a file missing from one tree is drift with no side named and no fix",
+     ".game_loop/bin/_gl_impl.py::_absent_sentence", '    return ""\n',
+     ["the side that lacks it named", "main checkout is named"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
 ]
 
 

@@ -18022,8 +18022,51 @@ def main():
             f.write("#!/usr/bin/env bash\nexit 0\n")
         r = gl(u_wt, "worktree", "--porcelain")
         d = json_text(r.stdout)
-        check("...and a harness script present in the main checkout and ABSENT here is UNDETERMINED "
-              "— a script this verb never opened cannot be reported as identical",
+        # ABSENT IS NOT UNREADABLE (#151). This arm used to assert "unreadable" for a script that
+        # was simply missing here, which is the wording that sent a consumer hunting a permissions
+        # problem for a file that existed nowhere: the main checkout was one release behind. A file
+        # on one side only is DETERMINED drift, still blocking, and the side that lacks it is named.
+        check("...and a harness script present in the main checkout and ABSENT here is determined "
+              "drift: code-drifted at exit 1, with the side that lacks it named and the fix said, "
+              "never 'could not be read' (#151)",
+              dig(d, "status") == "code-drifted" and r.returncode == 1
+              and has(dig(d, "code", "drifted"), "check-project-thing")
+              and dig(d, "code", "absent", "here") == ["check-project-thing"]
+              and dig(d, "code", "unreadable") == []
+              and "this tree LACKS bin/check-project-thing" in d["detail"]
+              and "re-running game_loop's installer" in d["detail"]
+              and "could not be read" not in d["detail"])
+        # The OTHER side, so the sentence is a discrimination and not a fixed string.
+        os.remove(_ps)
+        _ws = os.path.join(u_wt, '.game_loop/bin', "check-project-thing")
+        with open(_ws, "w") as f:
+            f.write("#!/usr/bin/env bash\nexit 0\n")
+        d = json_text(gl(u_wt, "worktree", "--porcelain").stdout)
+        check("...and present HERE and absent from the main checkout, the main checkout is named "
+              "as the side that lacks it",
+              dig(d, "code", "absent", "there") == ["check-project-thing"]
+              and "the main checkout LACKS bin/check-project-thing" in d["detail"])
+        # #66 PROPER: a script that EXISTS on both sides and cannot be opened is undetermined.
+        with open(_ps, "w") as f:
+            f.write("#!/usr/bin/env bash\nexit 0\n")
+        os.chmod(_ps, 0)
+        r = gl(u_wt, "worktree", "--porcelain")
+        d = json_text(r.stdout)
+        os.chmod(_ps, 0o755)
+        _rule = os.path.join(u_wt, ".game_loop", "verify.yaml")
+        with open(_rule) as f:
+            _rule_text = f.read()
+        os.remove(_rule)
+        _rd = json_text(gl(u_wt, "worktree", "--porcelain").stdout)
+        with open(_rule, "w") as f:
+            f.write(_rule_text)
+        check("...and a RULE file missing from one tree is RULES drift with the side named, not "
+              "'could not be read' — the same comparison, so the same fix (#151)",
+              dig(_rd, "status") == "drifted"
+              and dig(_rd, "rules", "absent", "here") == ["verify.yaml"]
+              and "this tree LACKS verify.yaml" in _rd["detail"])
+        check("...while a script on BOTH sides that cannot be READ is UNDETERMINED — a script this "
+              "verb never opened cannot be reported as identical",
               dig(d, "status") == "unreadable"
               and has(dig(d, "code", "unreadable"), "check-project-thing"))
         check("...and it exits 2, so 'could not tell' stops sharing an exit code with 'nothing to "

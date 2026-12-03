@@ -14126,12 +14126,54 @@ WORKTREE_EXIT = {"clean": 0, "drifted": 1, "notes-drifted": 3, "code-drifted": 1
                  "not-a-worktree": 2, "no-parent-harness": 2, "unreadable": 2}
 
 
+def _sort_pair(res, name, here, there):
+    """File it under matched / drifted / unreadable, and record a side with NO file in `absent`.
+
+    MISSING AND UNREADABLE ARE DIFFERENT FINDINGS (#151). _same_bytes answers None on any OSError, ENOENT included, so
+    a file present in one tree and missing from the other was filed as "could not be read". A
+    stable install shipped bin/remind.py, the main checkout predated it, and spawn refused a
+    Crawler for a script that "could not be read" and existed nowhere on disk; the real answer was
+    "the main checkout is a release behind". A file on one side only is DETERMINED drift, and
+    `absent` names the side that lacks it. A file on neither side is the same on both: matched.
+    "unreadable" is kept for a file that exists and fails to open.
+    """
+    in_here, in_there = os.path.lexists(here), os.path.lexists(there)
+    if in_here != in_there:
+        res["drifted"].append(name)
+        res["absent"]["there" if in_here else "here"].append(name)
+        return
+    if not in_here:
+        res["matched"].append(name)
+        return
+    same = _same_bytes(here, there)
+    res["unreadable" if same is None else "matched" if same else "drifted"].append(name)
+
+
+def _pair_result():
+    return {"matched": [], "drifted": [], "unreadable": [], "absent": {"here": [], "there": []}}
+
+
+def _absent_sentence(absent, prefix=""):
+    """Which side lacks which file, and what usually fixes it — '' when nothing is absent."""
+    parts = []
+    if absent["there"]:
+        parts.append("the main checkout LACKS " + ", ".join(prefix + n for n in absent["there"])
+                     + ", which this tree has")
+    if absent["here"]:
+        parts.append("this tree LACKS " + ", ".join(prefix + n for n in absent["here"])
+                     + ", which the main checkout has")
+    if not parts:
+        return ""
+    return (" — " + "; ".join(parts) + ". A file on one side only usually means one install is a "
+            "different release: bring the older one up to date by re-running game_loop's "
+            "installer on it")
+
+
 def _compare(names, pdir):
-    """Split `names` into matched / drifted / unreadable against the same file under `pdir`."""
-    res = {"matched": [], "drifted": [], "unreadable": []}
+    """Split `names` into matched / drifted / unreadable (+ absent) against the file under `pdir`."""
+    res = _pair_result()
     for name in names:
-        same = _same_bytes(os.path.join(ROOT, name), os.path.join(pdir, name))
-        res["unreadable" if same is None else "matched" if same else "drifted"].append(name)
+        _sort_pair(res, name, os.path.join(ROOT, name), os.path.join(pdir, name))
     return res
 
 
@@ -14162,10 +14204,9 @@ def _compare_code(pdir):
     running the same harness" is a legitimate question a caller previously had no way to ask -- and
     widening can only ever report MORE drift, never less.
     """
-    res = {"matched": [], "drifted": [], "unreadable": []}
+    res = _pair_result()
     for name in sorted(set(code_files(ROOT)) | set(code_files(pdir))):
-        same = _same_bytes(os.path.join(ROOT, "bin", name), os.path.join(pdir, "bin", name))
-        res["unreadable" if same is None else "matched" if same else "drifted"].append(name)
+        _sort_pair(res, name, os.path.join(ROOT, "bin", name), os.path.join(pdir, "bin", name))
     return res
 
 
@@ -14214,7 +14255,10 @@ def worktree_drift():
     code = _compare_code(pdir)
     # `harness` now means what its name says: owned files AND the code. Widening only ever reports
     # MORE drift, so a caller that trusted the old narrower answer is not newly misled by this one.
-    harness = {k: owned[k] + ["bin/" + n for n in code[k]] for k in owned}
+    harness = {k: owned[k] + ["bin/" + n for n in code[k]]
+               for k in ("matched", "drifted", "unreadable")}
+    harness["absent"] = {side: owned["absent"][side] + ["bin/" + n for n in code["absent"][side]]
+                         for side in ("here", "there")}
     here_pinned, here_sha = pin_status(ROOT)
     there_pinned, there_sha = pin_status(pdir)
     base = {**base, "rules": rules, "owned_files": owned, "code": code, "harness": harness,
@@ -14229,7 +14273,8 @@ def worktree_drift():
     if rules["drifted"]:
         return {**base, "status": "drifted",
                 "detail": f"{len(rules['drifted'])} RULE file(s) differ from the main checkout — "
-                          "these trees enforce different things: " + ", ".join(rules["drifted"])}
+                          "these trees enforce different things: " + ", ".join(rules["drifted"])
+                          + _absent_sentence(rules["absent"])}
     if rules["unreadable"]:
         return {**base, "status": "unreadable",
                 "detail": "rule file(s) could not be read, so they are NOT known to match: "
@@ -14273,7 +14318,8 @@ def worktree_drift():
     if code["drifted"]:
         return {**base, "status": "code-drifted",
                 "detail": "the rules match, but these harness SCRIPTS differ, so the two "
-                          "trees do not enforce them the same way: " + ", ".join(code["drifted"])}
+                          "trees do not enforce them the same way: " + ", ".join(code["drifted"])
+                          + _absent_sentence(code["absent"], "bin/")}
     # LAST, BELOW EVERY DETERMINED FINDING ABOUT THE HARNESS ITSELF. config.local.json changes
     # EFFECTIVE policy — its keys merge with UNION semantics, so allow_write_roots and every mcp_*
     # grant written there is additive and cannot be narrowed by the project's own config — but a
@@ -14293,7 +14339,7 @@ def worktree_drift():
     notes = []
     if owned["drifted"]:
         notes.append("these owned-but-not-rule file(s) differ, which is ordinary for per-tree "
-                     "notes: " + ", ".join(owned["drifted"]))
+                     "notes: " + ", ".join(owned["drifted"]) + _absent_sentence(owned["absent"]))
     if _local["drifted"]:
         notes.append(("config.local.json exists in this tree and NOT in the main checkout"
                       if "there" in _local["absent"] else

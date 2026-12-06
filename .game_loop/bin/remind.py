@@ -111,7 +111,7 @@ def compile_rule(rule):
         # check with nothing to say looking exactly like one that is working.
         problems.append("events: 'stop' reaches the model only as a block; add block_stop or drop it")
     if "when" in rule:
-        check_probes("when", rule["when"], problems)
+        check_probes("when", rule["when"], problems, negatable=True)
     for side in ("fires_on", "silent_on"):
         ex = rule.get(side)
         if not isinstance(ex, list) or not ex or not all(isinstance(t, str) and t for t in ex):
@@ -244,7 +244,7 @@ def check_offer(doc):
         problems.append("tool: the tool's name, lower-case letters, digits, dashes and underscores")
     check_probes("detect", doc.get("detect"), problems)
     if "when" in doc:
-        check_probes("when", doc["when"], problems)
+        check_probes("when", doc["when"], problems, negatable=True)
     rules = doc.get("reminders")
     if not isinstance(rules, list):
         problems.append("reminders: a list of rules")
@@ -253,16 +253,32 @@ def check_offer(doc):
     return doc, []
 
 
-def check_probes(field, probes, problems):
+def _simple_probe(p):
+    return (isinstance(p, dict) and len(p) == 1 and next(iter(p)) in PROBES
+            and isinstance(next(iter(p.values())), str) and bool(next(iter(p.values()))))
+
+
+def check_probes(field, probes, problems, negatable=False):
     """`detect` and `when` are the same shape: a non-empty list of one-key probes, each naming a
-    kind this version knows and a non-empty string."""
+    kind this version knows and a non-empty string.
+
+    `when` also takes `{"not": <probe>}`, one level deep. A tool whose own hook already says a
+    thing needs its offer to say it only where that hook is NOT installed, or every project with
+    both hears it twice (showrunner's reach hook, reported by its owner 2026-12-05). `detect` does
+    not take it: detect asks whether the tool is here, and "detected wherever X is missing" would
+    put an offer on show in projects that never heard of the tool."""
     if not isinstance(probes, list) or not probes:
         problems.append(field + ": at least one probe, e.g. {\"on_path\": \"<tool>\"}")
         return
     for p in probes:
-        if not (isinstance(p, dict) and len(p) == 1 and next(iter(p)) in PROBES
-                and isinstance(next(iter(p.values())), str) and next(iter(p.values()))):
+        if negatable and isinstance(p, dict) and list(p) == ["not"]:
+            if _simple_probe(p["not"]):
+                continue
+            problems.append(field + ": \"not\" takes one probe, not a list or another not: %r" % (p,))
+            continue
+        if not _simple_probe(p):
             problems.append(field + ": each probe is one of " + ", ".join(PROBES)
+                            + (", or {\"not\": <probe>}" if negatable else "")
                             + " with a non-empty string: %r" % (p,))
 
 
@@ -294,6 +310,15 @@ def probe(detect, root, which, exists, getenv):
     unknown = False
     for p in detect:
         kind, arg = next(iter(p.items()))
+        if kind == "not" and isinstance(arg, dict):
+            # NEGATION INVERTS ONLY A KNOWN ANSWER. "Could not look" negated is still "could not
+            # look": reading it as present would fire a rule exactly where the hook it defers to
+            # may well be installed.
+            inner = probe([arg], root, which, exists, getenv)
+            if inner == "absent":
+                return "present"
+            unknown = unknown or inner == "unknown"
+            continue
         if kind not in PROBES:
             # check_offer refuses these, so only a caller that skipped it lands here; a probe this
             # version cannot read is still "could not look", and must not hide the offer as absent.

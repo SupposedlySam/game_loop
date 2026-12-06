@@ -1379,6 +1379,12 @@ only where one is present. Set it on the offer and every rule gets it at adoptio
  "reminders": [ ... ]}
 ```
 
+`when` also takes `{"not": <probe>}` (one plain probe, one level deep). A tool whose own hook already
+gives a notice offers the same rule only where that hook is not installed, so a project with both
+hears it once: `"when": [{"not": {"exists": ".showrunner/hooks/reach-gate.sh"}}]`. Negating a probe
+that cannot be read is still unknown, and the rule stays quiet. `detect` does not take `not`.
+Probes in a list are alternatives: any present one is enough.
+
 **Adoption is explicit and recorded.** `remind adopt <tool>` copies the rules into
 `.game_loop/reminders.json` as `<tool>/<rule>`, with `from` naming the tool, its version and where it
 was found (not an absolute path, so the file can be committed). When an offer changes upstream,

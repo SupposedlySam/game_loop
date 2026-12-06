@@ -14831,6 +14831,36 @@ def main():
               _bad_when[0] is None and any("when:" in p for p in _bad_when[1]))
         shutil.rmtree(_hostdir, ignore_errors=True)
 
+        # `{"not": <probe>}`: a tool whose OWN hook already says a thing offers it only where that
+        # hook is not installed (showrunner's reach hook, whose notices would otherwise show twice).
+        _np = lambda probes, there: rm_mod.probe(probes, rmp, lambda n: None,     # noqa: E731
+                                                 lambda p: p.endswith(there), lambda n: None)
+        check("a negated probe is PRESENT where its probe is absent, ABSENT where it is present",
+              _np([{"not": {"exists": ".tool/hook.sh"}}], "/nowhere") == "present"
+              and _np([{"not": {"exists": ".tool/hook.sh"}}], ".tool/hook.sh") == "absent")
+        check("...and negating 'could not look' is still 'could not look', never present",
+              _np([{"not": {"in_registry": "x"}}], "/nowhere") == "unknown")
+        _neg = dict(_host["reminders"][0], name="only-without-hook",
+                    when=[{"not": {"exists": ".fakehost/hook.sh"}}])
+        with open(_rf) as fh:
+            _stn = json.load(fh)
+        _stn["reminders"].append(_neg)
+        with open(_rf, "w") as fh:
+            json.dump(_stn, fh)
+        _fn = _hosthook("sess-neg-1")
+        os.makedirs(os.path.join(rmp, ".fakehost"), exist_ok=True)
+        open(os.path.join(rmp, ".fakehost", "hook.sh"), "w").close()
+        _sn = _hosthook("sess-neg-2")
+        check("a rule with `when: not exists <the tool's hook>` FIRES in a project without the "
+              "hook and is SILENT in one with it, so the two never say it twice",
+              "only-without-hook" in _fn.stdout and "only-without-hook" not in _sn.stdout)
+        _nbad = [rm_mod.compile_rule(dict(_neg, when=w))[0] for w in
+                 ([{"not": [{"env": "X"}]}], [{"not": {"not": {"env": "X"}}}])]
+        _ndet = rm_mod.check_offer(dict(_host, detect=[{"not": {"env": "X"}}]))
+        check("`not` takes ONE plain probe, and `detect` refuses it (an offer on show wherever "
+              "something is missing would be on show everywhere)",
+              _nbad == [None, None] and _ndet[0] is None)
+
         # SHIPPED, NOT JUST WRITTEN: the template is what reaches a consumer.
         with open(os.path.join(REPO, "templates", "settings.hooks.json")) as f:
             _th = json.load(f)["hooks"]

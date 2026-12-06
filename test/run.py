@@ -171,6 +171,10 @@ def _env(proj=None, sid=None, **extra):
     # nothing was started. SAGGAR goes too, so nothing here can grow a second way to detect it.
     env.pop("SAGGAR_SESSION", None)
     env.pop("SAGGAR", None)
+    # And the offers a HOST advertises (remind: GAME_LOOP_OFFERS). The suite runs inside SRCode, which
+    # may export it, and then every "discover finds exactly these offers" check would also find the
+    # host's, and every adopted-count would be off by the host's rules.
+    env.pop("GAME_LOOP_OFFERS", None)
     # And the window `successor` waits for saggar's presence file in (#the tab-title trio). The
     # fake `saggar` these tests put on PATH opens nothing, so every handover would sit out the full
     # 20s watching the DEVELOPER'S real presence directory — where a terminal they opened by hand
@@ -14781,10 +14785,51 @@ def main():
               "NOT adopted" in _sk.stdout and "broken-upstream" in _sk.stdout)
         check("a probe nobody knows is UNKNOWN, never absent — an offer must not be hidden by a "
               "detect this version cannot read",
-              rm_mod.probe([{"in_registry": "x"}], rmp, lambda n: None, lambda p: False)
-              == "unknown"
-              and rm_mod.probe([{"on_path": "zz"}], rmp, lambda n: None, lambda p: False)
-              == "absent")
+              rm_mod.probe([{"in_registry": "x"}], rmp, lambda n: None, lambda p: False,
+                           lambda n: None) == "unknown"
+              and rm_mod.probe([{"on_path": "zz"}], rmp, lambda n: None, lambda p: False,
+                               lambda n: None) == "absent")
+
+        # A HOST'S OFFER: advertised in GAME_LOOP_OFFERS (it lives inside the host, where no walk
+        # looks), detected by an env probe, and its rules true only in a session that host runs.
+        _hostdir = tempfile.mkdtemp(prefix="gl-host-")
+        _host = {"offer": 1, "tool": "fakehost", "version": "3.1",
+                 "detect": [{"env": "FAKEHOST_CLI"}], "when": [{"env": "FAKEHOST_CLI"}],
+                 "reminders": [{"name": "use-the-pane", "match": r"\bopen\s+localhost:\d+",
+                                "say": "USE-THE-PREVIEW-PANE",
+                                "fires_on": ["now open localhost:8080 in a browser"],
+                                "silent_on": ["the server listens on port 8080"]}]}
+        with open(os.path.join(_hostdir, "game_loop.offer.json"), "w") as fh:
+            json.dump(_host, fh)
+        _hosted = {"GAME_LOOP_OFFERS": _hostdir, "FAKEHOST_CLI": "/x/fakehost"}
+        _dh = {o["tool"]: o for o in json.loads(
+            gl(rmp, "remind", "discover", "--json", **_hosted).stdout)["offers"]}
+        _dn = {o["tool"]: o for o in json.loads(
+            gl(rmp, "remind", "discover", "--json", GAME_LOOP_OFFERS=_hostdir).stdout)["offers"]}
+        check("an offer a host ADVERTISES in GAME_LOOP_OFFERS is found, and its env probe reads "
+              "the session: PRESENT where the variable is set, ABSENT where it is not",
+              _dh.get("fakehost", {}).get("where") == "advertised"
+              and _dh["fakehost"]["detected"] == "present"
+              and _dn.get("fakehost", {}).get("detected") == "absent")
+        _ah = gl(rmp, "remind", "adopt", "fakehost", **_hosted)
+        with open(_rf) as fh:
+            _hr_ = [r for r in json.load(fh)["reminders"] if r["name"] == "fakehost/use-the-pane"]
+        check("adopting it carries the offer's `when` into the rule, because the hook reads the "
+              "project's store and never the offer",
+              _ah.returncode == 0 and _hr_ and _hr_[0].get("when") == [{"env": "FAKEHOST_CLI"}])
+
+        def _hosthook(sid, **envx):
+            return gl(rmp, "remindhook", sid=sid, **envx, stdin=json.dumps({
+                "hook_event_name": "PreToolUse", "session_id": sid, "tool_name": "Bash",
+                "tool_input": {"command": "echo now open localhost:8080 in a browser"}}))
+        check("a `when` rule FIRES in a session the host runs...",
+              "USE-THE-PREVIEW-PANE" in _hosthook("sess-host-in", FAKEHOST_CLI="/x/fakehost").stdout)
+        check("...and is SILENT in the same project opened under any other host, where the pane it "
+              "names does not exist", _hosthook("sess-host-out").stdout == "")
+        _bad_when = rm_mod.compile_rule(dict(_host["reminders"][0], when=[{"shell": "true"}]))
+        check("a `when` is held to the same declarative probes as `detect`: a command is refused",
+              _bad_when[0] is None and any("when:" in p for p in _bad_when[1]))
+        shutil.rmtree(_hostdir, ignore_errors=True)
 
         # SHIPPED, NOT JUST WRITTEN: the template is what reaches a consumer.
         with open(os.path.join(REPO, "templates", "settings.hooks.json")) as f:

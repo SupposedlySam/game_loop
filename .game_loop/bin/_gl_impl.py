@@ -11201,6 +11201,12 @@ def cmd_remindhook(s, a, payload):
     if event is None or (not rules and problem is None):
         sys.exit(0)
     compiled, broken = _remind_compiled(rules)
+    # A RULE WITH `when` IS TRUE ONLY WHERE ITS PROBE IS: a host's rule (SRCode's Preview pane) read
+    # in a session that host is not running points at something that is not there. Judged per hook
+    # call, because the same project is opened under different hosts. Only PRESENT counts: a probe
+    # that cannot be read leaves the rule quiet rather than telling the agent about a pane it may
+    # not have.
+    compiled = [c for c in compiled if not c["when"] or _remind_probe(c["when"]) == "present"]
     last = None
     if event == "stop":
         if payload.get("stop_hook_active"):
@@ -11237,14 +11243,19 @@ def cmd_remindhook(s, a, payload):
     sys.exit(0)
 
 
+def _remind_probe(probes):
+    return remind.probe(probes, REPO_ROOT, shutil.which, os.path.exists, os.environ.get)
+
+
 def _remind_offers(include_path):
     """[(offer, path, where)] after the tool's-own-wins pick, plus [(path, problems)] for offers
     that did not parse. `include_path` adds checkouts behind executables on PATH: ~0.2s over ~2,000
     entries, measured, so `discover` pays it and session start does not."""
     dirs = os.environ.get("PATH", "").split(os.pathsep) if include_path else []
     found, bad = [], []
+    advertised = os.environ.get(remind.OFFERS_ENV, "").split(os.pathsep)
     for path, where in remind.candidate_paths(REPO_ROOT, dirs, OFFER_CATALOGUE, os.path.realpath,
-                                              os.path.isfile, os.listdir):
+                                              os.path.isfile, os.listdir, advertised):
         try:
             with open(path) as f:
                 doc = json.load(f)
@@ -11269,7 +11280,7 @@ def _remind_survey(include_path):
         checked = remind.offer_rules(offer)
         rows.append({
             "tool": offer["tool"], "version": offer.get("version"), "path": path, "where": where,
-            "detected": remind.probe(offer["detect"], REPO_ROOT, shutil.which, os.path.exists),
+            "detected": _remind_probe(offer["detect"]),
             "rules": [{"name": q.get("name"), "say": q.get("say"), "ok": not p, "problems": p}
                       for q, p in checked],
             "adopted": adopted, "stale": stale, "missing": missing})
@@ -11292,7 +11303,7 @@ def reminders_status_lines():
             f", {len(broken)} INACTIVE (`game_loop remind list` says why)" if broken else ""))
     for offer, _path, _where in offers:
         adopted, stale, missing = remind.adoption(offer, rules)
-        if remind.probe(offer["detect"], REPO_ROOT, shutil.which, os.path.exists) == "absent":
+        if _remind_probe(offer["detect"]) == "absent":
             continue
         if missing:
             lines.append(f"reminders on offer from {offer['tool']}: {len(missing)} not adopted"

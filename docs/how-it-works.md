@@ -1358,10 +1358,26 @@ game_loop's own catalogue, `.game_loop/offers/*.offer.json`, for tools that ship
 tool's own manifest beats the catalogue's entry for it. `--json` is the contract a setup tool reads:
 per offer, its rules and which are adopted, stale or missing.
 
-**Detection is declarative.** A probe is `{"on_path": name}` or `{"exists": path}`, and nothing in an
-offer is ever executed. Discovery walks past manifests in directories nobody chose to trust, so a
+**Detection is declarative.** A probe is `{"on_path": name}`, `{"exists": path}` or `{"env": NAME}`
+(set and non-empty), and nothing in an offer is ever executed. Discovery walks past manifests in directories nobody chose to trust, so a
 `detect` that ran a command would run code from every one of them. A probe that cannot be evaluated
 is "unknown", never "absent".
+
+**A host advertises its offer.** A tool that runs the agent's session rather than being installed
+into the project (SRCode is the case that started this) is on no PATH and in no project directory,
+so the walk above never reaches its manifest. It exports `GAME_LOOP_OFFERS` into the sessions it
+runs: offer files, or directories holding a `game_loop.offer.json`, separated like PATH. They are
+found as `advertised`.
+
+**`when`: a rule true only in some sessions.** A host's advice ("open it in your Preview pane") is
+wrong in a session that host is not running, and an adopted rule fires in every session in the
+project. `when` takes the same probes as `detect`, is judged on every hook call, and the rule fires
+only where one is present. Set it on the offer and every rule gets it at adoption:
+
+```json
+{"offer": 1, "tool": "srcode", "detect": [{"env": "SRCODE_HOST"}], "when": [{"env": "SRCODE_HOST"}],
+ "reminders": [ ... ]}
+```
 
 **Adoption is explicit and recorded.** `remind adopt <tool>` copies the rules into
 `.game_loop/reminders.json` as `<tool>/<rule>`, with `from` naming the tool, its version and where it

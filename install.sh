@@ -1689,6 +1689,7 @@ HANDOFF.md
 triggers.json
 triggers.d/
 config.local.json
+reminders.local.json
 EOF
   echo "  wrote   .game_loop/.gitignore"
 else
@@ -1730,6 +1731,12 @@ else
   if ! grep -q '^write-guard-probe$' "$GI"; then
     echo "write-guard-probe" >> "$GI"
     echo "  updated .game_loop/.gitignore (+ write-guard-probe — the write guard's run mark)"
+  fi
+  # reminders.local.json holds THIS machine's reminders (a host's, like SRCode's, which nobody
+  # cloning the project runs). Ignored before anyone writes one, or the first adopt commits it.
+  if ! grep -q '^reminders.local.json$' "$GI"; then
+    echo "reminders.local.json" >> "$GI"
+    echo "  updated .game_loop/.gitignore (+ reminders.local.json — this machine's reminders)"
   fi
 fi
 

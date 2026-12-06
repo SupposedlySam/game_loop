@@ -13007,6 +13007,8 @@ def main():
             # remind: two booleans, a count, and a rule NAME matched against the offer's own —
             # a mangled name matches nothing and adopt says so by name
             "--block-stop", "--update", "--window", "--rule",
+            # remind: which store a rule is written to — two booleans
+            "--local", "--shared",
             # remind add's examples are REPEATABLE, and a file twin yields one string, so they
             # cannot have one. Stated rather than hidden: an example a shell mangled is stored as
             # mangled. The route for examples that carry backticks is an offer file or the store's
@@ -14812,11 +14814,20 @@ def main():
               and _dh["fakehost"]["detected"] == "present"
               and _dn.get("fakehost", {}).get("detected") == "absent")
         _ah = gl(rmp, "remind", "adopt", "fakehost", **_hosted)
-        with open(_rf) as fh:
-            _hr_ = [r for r in json.load(fh)["reminders"] if r["name"] == "fakehost/use-the-pane"]
+        _rlf = os.path.join(rmp, ".game_loop", "reminders.local.json")
+        # A MISSING local store reads as empty here, so a regression that writes the wrong store
+        # FAILS the checks below instead of crashing every check after them.
+        _hr_ = [r for r in (json.loads(read_or_empty(_rlf) or '{"reminders": []}')["reminders"])
+                if r["name"] == "fakehost/use-the-pane"]
         check("adopting it carries the offer's `when` into the rule, because the hook reads the "
               "project's store and never the offer",
               _ah.returncode == 0 and _hr_ and _hr_[0].get("when") == [{"env": "FAKEHOST_CLI"}])
+        with open(_rf) as fh:
+            _in_shared = [r["name"] for r in json.load(fh)["reminders"]]
+        check("an ADVERTISED offer is adopted into THIS MACHINE's store, not the project's "
+              "committed one: it is found because a host runs this session, and a clone of the "
+              "project does not run that host",
+              "fakehost/use-the-pane" not in _in_shared and "this machine only" in _ah.stdout)
 
         def _hosthook(sid, **envx):
             return gl(rmp, "remindhook", sid=sid, **envx, stdin=json.dumps({
@@ -14826,6 +14837,58 @@ def main():
               "USE-THE-PREVIEW-PANE" in _hosthook("sess-host-in", FAKEHOST_CLI="/x/fakehost").stdout)
         check("...and is SILENT in the same project opened under any other host, where the pane it "
               "names does not exist", _hosthook("sess-host-out").stdout == "")
+        # THE TWO STORES. A local rule fires like a shared one (the hook above just proved that),
+        # REPLACES a shared rule of its name on this machine, and is named as local by `list`.
+        _ls2 = gl(rmp, "remind", "list").stdout
+        check("`remind list` marks a rule from this machine's store THIS MACHINE ONLY, and leaves "
+              "the project's unmarked",
+              any("fakehost/use-the-pane" in ln and "THIS MACHINE ONLY" in ln
+                  for ln in _ls2.splitlines())
+              and any("secret-handoff" in ln and "THIS MACHINE ONLY" not in ln
+                      for ln in _ls2.splitlines()))
+        _sh_add = gl(rmp, "remind", "add", "both-places", "--match", r"\bboth-places\b",
+                     "--say", "THE-PROJECT-SAYS", "--fires-on", "both-places", "--silent-on", "no")
+        _lo_add = gl(rmp, "remind", "add", "both-places", "--local", "--match",
+                     r"\bboth-places\b", "--say", "THIS-MACHINE-SAYS", "--fires-on", "both-places",
+                     "--silent-on", "no")
+        _bp = gl(rmp, "remindhook", sid="sess-both", stdin=json.dumps({
+            "hook_event_name": "UserPromptSubmit", "session_id": "sess-both",
+            "prompt": "both-places"})).stdout
+        check("a local rule REPLACES the project's rule of the same name on this machine: only "
+              "this machine's sentence is shown",
+              _sh_add.returncode == 0 and _lo_add.returncode == 0
+              and "THIS-MACHINE-SAYS" in _bp and "THE-PROJECT-SAYS" not in _bp)
+        _rm_both = gl(rmp, "remind", "rm", "both-places")
+        check("`rm` of a name both stores hold REFUSES and asks which, rather than guessing",
+              _rm_both.returncode != 0 and "--local or --shared" in _rm_both.stdout + _rm_both.stderr)
+        _rm_lo = gl(rmp, "remind", "rm", "both-places", "--local")
+        _bp2 = gl(rmp, "remindhook", sid="sess-both-2", stdin=json.dumps({
+            "hook_event_name": "UserPromptSubmit", "session_id": "sess-both-2",
+            "prompt": "both-places"})).stdout
+        check("...and `rm --local` removes only this machine's, so the project's rule speaks again",
+              _rm_lo.returncode == 0 and "THE-PROJECT-SAYS" in _bp2)
+        gl(rmp, "remind", "rm", "both-places")
+        _ahs = gl(rmp, "remind", "adopt", "fakehost", "--shared", "--update", **_hosted)
+        with open(_rf) as fh:
+            _in_shared = [r["name"] for r in json.load(fh)["reminders"]]
+        check("`adopt --shared` puts a host's rules in the project's store, for a team that all "
+              "runs that host",
+              _ahs.returncode == 0 and "fakehost/use-the-pane" in _in_shared)
+        gl(rmp, "remind", "rm", "fakehost/use-the-pane", "--shared")
+        _good_local = read_or_empty(_rlf) or '{"reminders": []}'
+        with open(_rlf, "w") as fh:
+            fh.write("{not json")
+        _brl = gl(rmp, "remindhook", sid="sess-brl", stdin=json.dumps({
+            "hook_event_name": "UserPromptSubmit", "session_id": "sess-brl", "prompt": "x"}))
+        check("an unreadable LOCAL store is reported too, never read as 'this machine has none'",
+              "REMINDERS NOT ALL ACTIVE" in _brl.stdout and "reminders.local.json" in _brl.stdout)
+        with open(_rlf, "w") as fh:
+            fh.write(_good_local)
+        _hlo = gl(rmp, "harden", "--learning", "L", "--artifact", _rlf + "#fakehost/use-the-pane",
+                  "--mechanism", "M", "--rung", "3", sid="sess-rm-harden-local")
+        check("`harden --artifact <reminders.local.json>#<name>` names one of this machine's rules",
+              _hlo.returncode == 0 and "HARDENED" in _hlo.stdout)
+
         _bad_when = rm_mod.compile_rule(dict(_host["reminders"][0], when=[{"shell": "true"}]))
         check("a `when` is held to the same declarative probes as `detect`: a command is refused",
               _bad_when[0] is None and any("when:" in p for p in _bad_when[1]))
@@ -24071,6 +24134,27 @@ def main():
               "qualification — that sentence was false for every tree older than the entry, and "
               "it is the paragraph arguing the rule that violated it",
               "on a fresh install, and, since the migration above, on an upgrade too" in _src_i)
+
+        # reminders.local.json: THIS machine's reminders. Ignored on a fresh install, migrated on an
+        # upgrade, and ignored in this repo too, or the first `adopt` of a host's offer commits it.
+        check("the fresh-install ignore list carries reminders.local.json",
+              "\nreminders.local.json\nEOF\n" in _src_i)
+        _rmig = _src_i.split("if ! grep -q '^reminders.local.json$' \"$GI\"; then", 1)
+        check("...and install.sh migrates an existing ignore list to it", len(_rmig) == 2)
+        if len(_rmig) == 2:
+            _rblock = ("if ! grep -q '^reminders.local.json$' \"$GI\"; then"
+                       + _rmig[1].split("\n  fi\n", 1)[0] + "\nfi\n")
+            _rdrive = 'GI="%s/.game_loop/.gitignore"\n' % _old + _rblock
+            subprocess.run(["bash", "-c", _rdrive], check=True, capture_output=True)
+            subprocess.run(["bash", "-c", _rdrive], check=True, capture_output=True)
+            with open(os.path.join(_old, ".game_loop", ".gitignore")) as f:
+                _rgi = f.read()
+            check("...and the installer's OWN block, run on an old tree, makes git ignore it, once",
+                  _ignored(_old, ".game_loop/reminders.local.json")
+                  and _rgi.count("reminders.local.json") == 1)
+        check("this repo's own .gitignore ignores it, since game_loop dogfoods itself",
+              ".game_loop/reminders.local.json" in read_or_empty(os.path.join(REPO, ".gitignore"))
+              .splitlines())
     finally:
         shutil.rmtree(_ig, ignore_errors=True)
 

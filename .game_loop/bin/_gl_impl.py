@@ -11151,31 +11151,81 @@ def cmd_sessionstart(s, a, payload):
 # have to rediscover each one's sharp edges from an incident of its own.
 REMINDERS_F = os.path.join(ROOT, "reminders.json")
 OFFER_CATALOGUE = os.path.join(CODE_ROOT, "offers")
+# THE PROJECT'S REMINDERS, AND THIS MACHINE'S. reminders.json is tracked: it reaches everyone who
+# clones the project, which is right for a rule about the project's own tools. It was wrong for a
+# HOST's rules. SRCode's offer was adopted into game_loop's own repo (2026-12-05) and the only way
+# to keep five rules about an app nobody cloning the repo has out of git was never to commit the
+# file — which also kept out every rule that DID belong to the project. Jonah asked whether they
+# were good for everyone who clones it; they were not, and the store could not say so.
+# reminders.local.json is the machine's half, gitignored like config.local.json, and a rule there
+# REPLACES a project rule of the same name on this machine only (the triggers.json precedent).
+REMINDERS_LOCAL_F = os.path.join(ROOT, "reminders.local.json")
+REMINDER_STORES = (("shared", REMINDERS_F), ("local", REMINDERS_LOCAL_F))
 
 
-def _remind_store():
-    """(rules, problem). A store that exists and does not parse is a PROBLEM, never an empty list:
-    "no reminders" and "could not read the reminders" are opposite facts, and the hook that reads
-    this must say which one it is looking at."""
+def _remind_read(path):
+    """(rules, problem) for ONE store. A store that exists and does not parse is a PROBLEM, never
+    an empty list: "no reminders" and "could not read the reminders" are opposite facts, and the
+    hook that reads this must say which one it is looking at."""
     try:
-        with open(REMINDERS_F) as f:
+        with open(path) as f:
             doc = json.load(f)
     except FileNotFoundError:
         return [], None
     except (OSError, ValueError) as e:
-        return [], f"{REMINDERS_F} cannot be read: {e}"
+        return [], f"{path} cannot be read: {e}"
     rules = doc.get("reminders") if isinstance(doc, dict) else None
     if not isinstance(rules, list):
-        return [], f"{REMINDERS_F} has no \"reminders\" list"
+        return [], f"{path} has no \"reminders\" list"
     return rules, None
 
 
-def _remind_save(rules):
-    tmp = REMINDERS_F + ".tmp"
+def _remind_store():
+    """(rules, problem): the project's rules with this machine's laid over them by name. Either
+    store unreadable is a problem for the pair, because firing half the rules while saying nothing
+    is the silence the single-store version refused."""
+    merged, at, problems = [], {}, []
+    for _scope, path in REMINDER_STORES:
+        rules, problem = _remind_read(path)
+        if problem:
+            problems.append(problem)
+        for r in rules:
+            name = r.get("name") if isinstance(r, dict) else None
+            if name in at:
+                merged[at[name]] = r        # this machine's rule replaces the project's, here only
+                continue
+            if name is not None:            # an unnamed rule is kept, so compile can say it is broken
+                at[name] = len(merged)
+            merged.append(r)
+    return merged, ("; ".join(problems) or None)
+
+
+def _remind_holders(name):
+    """[scope] of every store that holds a rule by this name, in REMINDER_STORES order."""
+    return [scope for scope, path in REMINDER_STORES
+            if any(isinstance(r, dict) and r.get("name") == name for r in _remind_read(path)[0])]
+
+
+def _remind_save(rules, scope="shared"):
+    """Write ONE store. Callers pass that store's own rules, never the merged view: writing the
+    merged list into reminders.json would commit this machine's rules into the project's."""
+    path = dict(REMINDER_STORES)[scope]
+    tmp = path + ".tmp"
     with open(tmp, "w") as f:
         json.dump({"reminders": rules}, f, indent=2)
         f.write("\n")
-    os.replace(tmp, REMINDERS_F)
+    os.replace(tmp, path)
+
+
+def _remind_scope(a, default="shared"):
+    if getattr(a, "local", False) and getattr(a, "shared", False):
+        die("--local and --shared name opposite stores; pass one")
+    return "local" if getattr(a, "local", False) else "shared" if getattr(a, "shared", False) else default
+
+
+def _remind_where(scope):
+    return ("this machine only (.game_loop/reminders.local.json, gitignored)" if scope == "local"
+            else "the project (.game_loop/reminders.json, committed)")
 
 
 def _remind_compiled(rules):
@@ -11332,19 +11382,32 @@ def cmd_remind(s, a):
         _c, problems = remind.compile_rule(rule)
         if problems:
             die("the rule was NOT added:\n  " + "\n  ".join(problems))
-        replaced = any(r.get("name") == a.name for r in rules)
-        rules = [r for r in rules if r.get("name") != a.name] + [rule]
-        _remind_save(rules)
-        logline({"kind": "reminder_added", "rule": a.name, "replaced": replaced})
-        print(f"{'replaced' if replaced else 'added'} reminder {a.name}: "
+        scope = _remind_scope(a)
+        mine = _remind_read(dict(REMINDER_STORES)[scope])[0]
+        replaced = any(r.get("name") == a.name for r in mine)
+        _remind_save([r for r in mine if r.get("name") != a.name] + [rule], scope)
+        logline({"kind": "reminder_added", "rule": a.name, "replaced": replaced, "scope": scope})
+        print(f"{'replaced' if replaced else 'added'} reminder {a.name} for {_remind_where(scope)}: "
               f"{len(rule['fires_on'])} example(s) fire, {len(rule['silent_on'])} stay silent")
         return
     if act == "rm":
-        if not any(r.get("name") == a.name for r in rules):
+        holders = _remind_holders(a.name)
+        if not holders:
             die(f"no reminder named {a.name}")
-        _remind_save([r for r in rules if r.get("name") != a.name])
-        logline({"kind": "reminder_removed", "rule": a.name})
-        print(f"removed reminder {a.name}")
+        if a.local or a.shared:
+            scope = _remind_scope(a)
+            if scope not in holders:
+                die(f"{a.name} is not in {_remind_where(scope)}; it is held by " + " and ".join(
+                    _remind_where(h) for h in holders))
+        elif len(holders) > 1:
+            die(f"{a.name} is held by both the project and this machine (this machine's replaces "
+                "the project's here). Pass --local or --shared to say which one goes.")
+        else:
+            scope = holders[0]
+        mine = _remind_read(dict(REMINDER_STORES)[scope])[0]
+        _remind_save([r for r in mine if r.get("name") != a.name], scope)
+        logline({"kind": "reminder_removed", "rule": a.name, "scope": scope})
+        print(f"removed reminder {a.name} from {_remind_where(scope)}")
         return
     if act == "test":
         hold = [r for r in rules if r.get("name") == a.name]
@@ -11367,11 +11430,13 @@ def cmd_remind(s, a):
             counts = None     # UNKNOWN, printed as "?", never as zero fires
             print(f"⚠ the log cannot be read ({e}): fire counts are UNKNOWN")
         compiled, broken = _remind_compiled(rules)
+        local = {r.get("name") for r in _remind_read(REMINDERS_LOCAL_F)[0] if isinstance(r, dict)}
         for c in compiled:
             r = c["rule"]
             src = (r.get("from") or {}).get("tool")
             print(f"  {r['name']:<32} fired {'?' if counts is None else counts.get(r['name'], 0):>3}x in {BYPASS_WINDOW_DAYS}d"
-                  f"{'  from ' + src if src else ''}{'  BLOCKS STOP' if r.get('block_stop') else ''}")
+                  f"{'  from ' + src if src else ''}{'  BLOCKS STOP' if r.get('block_stop') else ''}"
+                  f"{'  THIS MACHINE ONLY' if r['name'] in local else ''}")
             print(f"      {r['say']}")
         for n, p in broken:
             print(f"  ✗ {n or '<unnamed>'}: INACTIVE — " + " / ".join(p))
@@ -11406,8 +11471,15 @@ def cmd_remind(s, a):
         if not hit:
             die(f"no offer from a tool named {a.name}; `game_loop remind discover` lists them")
         offer, _path, where = hit[0]
+        # AN ADVERTISED OFFER DEFAULTS TO THIS MACHINE. It is found because a host runs THIS
+        # session, not because the project has the tool, so the project's committed store is the
+        # wrong default for it. Every other offer is a tool the project itself carries.
+        scope = _remind_scope(a, default="local" if where == "advertised" else "shared")
+        mine = _remind_read(dict(REMINDER_STORES)[scope])[0]
         want = set(a.rule or [])
-        _adopted, stale, _missing = remind.adoption(offer, rules)
+        # HELD MEANS HELD IN THE STORE BEING WRITTEN: a rule this machine holds is not yet the
+        # project's, so `adopt --shared` must still take it.
+        _adopted, stale, _missing = remind.adoption(offer, mine)
         took, kept, same, skipped = [], [], [], []
         for q, problems in remind.offer_rules(offer):
             short = q["name"].split("/", 1)[-1]
@@ -11425,12 +11497,15 @@ def cmd_remind(s, a):
             # WHERE, NOT THE PATH: reminders.json is meant to be committed (it holds no command and
             # no credential, only patterns and sentences), and an absolute path is one machine's.
             q["from"]["where"] = where
-            rules = [r for r in rules if r.get("name") != q["name"]] + [q]
+            mine = [r for r in mine if r.get("name") != q["name"]] + [q]
             took.append(q["name"])
         if took:
-            _remind_save(rules)
+            _remind_save(mine, scope)
             logline({"kind": "reminder_adopted", "tool": a.name, "rules": took,
-                     "version": offer.get("version"), "where": where})
+                     "version": offer.get("version"), "where": where, "scope": scope})
+            print(f"into {_remind_where(scope)}"
+                  + ("; --shared would commit them for everyone who clones it" if scope == "local"
+                     else ""))
         for n in took:
             print(f"adopted {n}")
         for n in same:
@@ -16185,10 +16260,12 @@ def harden_artifact(p):
         return resolve_read(p), None
     path, name = p.rsplit("#", 1)
     real = resolve_read(path)
-    if real is None or real != os.path.realpath(REMINDERS_F):
-        return None, (f"{p}: a #fragment is understood only on {REMINDERS_F}, where it names a "
-                      "reminder; anywhere else this harness cannot check what it points at")
-    rules, problem = _remind_store()
+    stores = {os.path.realpath(f) for _s, f in REMINDER_STORES}
+    if real is None or real not in stores:
+        return None, (f"{p}: a #fragment is understood only on {REMINDERS_F} or "
+                      f"{REMINDERS_LOCAL_F}, where it names a reminder; anywhere else this "
+                      "harness cannot check what it points at")
+    rules, problem = _remind_read(real)
     if problem:
         return None, f"{p}: {problem}"
     held = [r for r in rules if isinstance(r, dict) and r.get("name") == name]
@@ -17174,6 +17251,10 @@ def build_parser():
     rmd.add_argument("--rule", action="append", help="adopt: only this rule of the tool's (repeat)")
     rmd.add_argument("--update", action="store_true", help="adopt: replace rules already held with the offer's")
     rmd.add_argument("--json", action="store_true", help="discover: the survey as JSON, for setup tools")
+    rmd.add_argument("--local", action="store_true",
+                     help="add/adopt/rm: this machine's store (reminders.local.json, gitignored)")
+    rmd.add_argument("--shared", action="store_true",
+                     help="add/adopt/rm: the project's store (reminders.json, committed)")
     sub.add_parser("statusline")  # statusline entrypoint (limits tap + one-row render); not for humans
     sub.add_parser("sessionstart")  # SessionStart entrypoint (also after compaction); not for humans
     sub.add_parser("readcheck")   # the write guard's require_read check; not for humans

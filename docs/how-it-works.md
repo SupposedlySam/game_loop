@@ -1409,13 +1409,28 @@ was found (not an absolute path, so the file can be committed). When an offer ch
 `discover` marks the rule `CHANGED upstream` and a plain `adopt` keeps the project's copy, which may
 have been edited on purpose. `adopt --update` takes the offer's.
 
+**The project's reminders, and this machine's.** `.game_loop/reminders.json` is committed, so its
+rules reach everyone who clones the project. `.game_loop/reminders.local.json` is gitignored and holds
+the rules that belong to this machine alone. Both fire. A local rule with the same name as a project
+rule replaces it on this machine. `remind list` marks local rules `THIS MACHINE ONLY`.
+
+`add`, `adopt` and `rm` take `--local` or `--shared`. Without either, `add` writes to the project
+store. `adopt` also writes there unless the offer is advertised: a host's offer is found because the
+host runs this session, not because the project uses that tool, so it goes to this machine's store.
+Pass `--shared` when the whole team runs that host. `rm` removes a rule from whichever store holds it.
+If both stores hold it, `rm` refuses until you pass one of the flags.
+
+Why this split exists: SRCode's offer was adopted into game_loop's own repo. Its five rules are about
+an app nobody who clones the repo runs, so the only way to keep them out of git was never to commit
+`reminders.json`. That would also have kept out every rule that does belong to the project.
+
 **Session start names what is on offer.** `status` prints how many reminders are active and names
 each tool here with rules not yet adopted, and the command that adopts them. It skips the PATH walk,
 because status runs on every start: a tool found only through PATH appears in `remind discover`.
 
 **A reminder can be what a learning hardens into.** `harden --artifact
 .game_loop/reminders.json#<name>` names one rule, not the file: the file alone would be satisfied by a
-store holding every rule except the one the learning is about. The name must exist and the rule must
+store holding every rule except the one the learning is about. `reminders.local.json#<name>` works the same way for this machine's rules. The name must exist and the rule must
 be active (it compiles and passes its own examples). A `#` on any other file is refused, because the
 harness cannot check what it points at. A reminder advises and never refuses, so it is a lower rung
 than a gate.

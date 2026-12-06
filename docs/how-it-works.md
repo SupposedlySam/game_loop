@@ -1342,6 +1342,24 @@ so a reminder there either blocks or is never read. A rule with `stop` in its ev
 line, and never while `stop_hook_active` is set, because that turn-end is already the answer to a
 block.
 
+**What belongs in an offer is the tool owner's call.** Nobody outside the tool knows its features
+or how agents get them wrong. A guideline for choosing:
+
+- **Start from a wrong move you have seen.** An agent reached for a worse way when the tool had a
+  better one: a feature forgotten, a workaround built by hand, a step done in chat that the tool
+  does properly. Mine your issues, your owner room and your transcripts for these, not your
+  feature list. A feature nobody misses needs no reminder.
+- **It must show up as text at the moment it matters.** A reminder can only see a prompt, a tool's
+  input or output, or a blocked closing message. If the wrong move leaves no text there (a tool
+  call whose input the hook cannot read), a reminder cannot catch it.
+- **Prefer a fix in the tool.** If the tool can refuse the wrong move or make it impossible, do that.
+  A reminder only advises, and it is the weakest rung. Do not repeat what the tool already refuses
+  or what its own hook already says: the agent would hear it twice.
+- **One sentence that names the right move exactly**, with the command or the place to click.
+- **Give the innocent twin.** Every pattern has text that looks the same and is fine. Put it in
+  `silent_on`, or the rule becomes noise and agents learn to skip it.
+- **Scope it.** If the advice is true only in some sessions, give it a `when`.
+
 **Offers: tools bring their own.** A tool that knows how agents misuse it ships
 `game_loop.offer.json` at its root:
 

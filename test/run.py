@@ -14858,6 +14858,8 @@ def main():
               "this machine's sentence is shown",
               _sh_add.returncode == 0 and _lo_add.returncode == 0
               and "THIS-MACHINE-SAYS" in _bp and "THE-PROJECT-SAYS" not in _bp)
+        check("`add` says which store a rule went to: the project's, or this machine's only",
+              "the project" in _sh_add.stdout and "this machine only" in _lo_add.stdout)
         _rm_both = gl(rmp, "remind", "rm", "both-places")
         check("`rm` of a name both stores hold REFUSES and asks which, rather than guessing",
               _rm_both.returncode != 0 and "--local or --shared" in _rm_both.stdout + _rm_both.stderr)

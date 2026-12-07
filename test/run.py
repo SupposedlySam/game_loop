@@ -24975,9 +24975,90 @@ def main():
           _rf.returncode == 3)
     _ue = subprocess.run([os.path.join(REPO, ".game_loop", "bin", "game_loop"), "nosuchverb"],
                          capture_output=True, text=True, cwd=REPO)
-    check("#91: ...and a USAGE error still exits 2, so the new code means something rather than "
-          "being the new code for everything",
-          _ue.returncode == 2)
+    check("#91: ...and a USAGE error exits its own code, 64 (EX_USAGE), so the new code means "
+          "something rather than being the new code for everything",
+          _ue.returncode == 64)
+    # ---- #153: a usage error must never be exit 2, which Claude Code reads from a hook as BLOCK ----
+    # A consumer's settings registered `game_loop remindhook` on four events while the bin/ beside it
+    # was a stable build with no such verb. argparse exited 2 on every call: nine prompts dropped,
+    # every turn end refused, in every session in the tree, and the host showed nothing to act on.
+    _hp = make_sandbox()
+    _hk = subprocess.run([os.path.join(_hp, ".game_loop", "bin", "game_loop"), "no-such-verb"],
+                         input=json.dumps({"session_id": "s153", "hook_event_name": "UserPromptSubmit",
+                                           "prompt": "fix it"}),
+                         capture_output=True, text=True, env=_env(proj=_hp))
+    check("#153: a hook registered for a verb this copy does not have does NOT block — not exit 2, "
+          "and its stderr names the verb it could not find",
+          _hk.returncode not in (0, 2) and "no-such-verb" in _hk.stderr)
+    _hk_bad = gl(_hp, "remindhook", "--no-such-flag", stdin="{}")
+    check("#153: ...and nor does a KNOWN verb handed an option it does not have — the same skew, "
+          "one registration newer than the code",
+          _hk_bad.returncode not in (0, 2))
+    os.makedirs(os.path.join(_hp, ".claude"), exist_ok=True)
+    _hk_clean = gl(_hp, "hooks")
+    check("#153: `hooks` with no settings file says nothing is registered, and passes",
+          _hk_clean.returncode == 0 and "nothing is registered" in _hk_clean.stdout)
+
+    def _hk_settings(name, verbs_by_event):
+        with open(os.path.join(_hp, ".claude", name), "w") as fh:
+            json.dump({"hooks": {ev: [{"hooks": [{"type": "command", "command": c}]}]
+                                 for ev, c in verbs_by_event.items()}}, fh)
+    # Both registration shapes: the plain template, and the pinned form (quote closes before the verb).
+    _hk_settings("settings.json", {
+        "Stop": '"$CLAUDE_PROJECT_DIR"/.game_loop/bin/game_loop stopgate',
+        "PreToolUse": 'd="$CLAUDE_PROJECT_DIR/.game_loop_self/.game_loop"; exec "$d"/bin/game_loop limitgate'})
+    _hk_ok = gl(_hp, "hooks")
+    check("#153: `hooks` passes when every registration names a verb this copy runs — both the "
+          "plain and the pinned shape are read (positive control: 2 of 2 counted)",
+          _hk_ok.returncode == 0 and "all 2 game_loop hook registration(s)" in _hk_ok.stdout)
+    _hk_settings("settings.local.json", {
+        "UserPromptSubmit": '"$CLAUDE_PROJECT_DIR"/.game_loop/bin/game_loop futureverb',
+        "Stop": 'd="$CLAUDE_PROJECT_DIR/.game_loop_self/.game_loop"; exec "$d"/bin/game_loop laterverb'})
+    _hk_gap = gl(_hp, "hooks")
+    check("#153: `hooks` names each registration this copy cannot run — file, event and verb — "
+          "and exits 1, a finding rather than a block or a refusal",
+          _hk_gap.returncode == 1
+          and "settings.local.json  UserPromptSubmit  → game_loop futureverb" in _hk_gap.stdout
+          and "settings.local.json  Stop  → game_loop laterverb" in _hk_gap.stdout
+          and "stopgate" not in _hk_gap.stdout and "limitgate" not in _hk_gap.stdout)
+    _hk_st = gl(_hp, "status")
+    check("#153: ...and `status` (so the session-start banner) says it, loudly, by name",
+          "HOOKS THIS COPY CANNOT RUN" in _hk_st.stdout and "futureverb" in _hk_st.stdout)
+    with open(os.path.join(_hp, ".claude", "settings.local.json"), "w") as fh:
+        fh.write("{not json")
+    _hk_unr = gl(_hp, "hooks")
+    check("#153: a settings file that does not parse is NOT READ, said so, and fails the check — "
+          "never counted as a file with nothing registered",
+          _hk_unr.returncode == 1 and "NOT READ: settings.local.json" in _hk_unr.stdout)
+    os.remove(os.path.join(_hp, ".claude", "settings.local.json"))
+    _hk_st_ok = gl(_hp, "status")
+    # The installer is where the skew is BORN (a settings file written by a newer copy than the bin/
+    # it lands beside), so it is the one place that can say so before the first session pays for it.
+    # DRIVEN, not read: the check runs the payload it just copied, after the hook merge.
+    _hk_t = _tmpdir("gl-153-")
+    subprocess.run(["git", "init", "-q", "."], cwd=_hk_t, capture_output=True)
+    os.makedirs(os.path.join(_hk_t, ".claude"))
+    with open(os.path.join(_hk_t, ".claude", "settings.local.json"), "w") as fh:
+        json.dump({"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command",
+                   "command": '"$CLAUDE_PROJECT_DIR"/.game_loop/bin/game_loop futureverb'}]}]}}, fh)
+    _hk_i = subprocess.run(["bash", os.path.join(REPO, "install.sh"), _hk_t],
+                           capture_output=True, text=True, env=_env(), stdin=subprocess.DEVNULL)
+    _hk_iout = (_hk_i.stdout or "") + (_hk_i.stderr or "")
+    check("#153: install.sh names a registration the payload it just installed cannot run — and "
+          "still installs (exit 0): the finding is the person's to act on, not a reason to leave "
+          "the tree half-written",
+          _hk_i.returncode == 0 and "HOOKS THIS COPY CANNOT RUN" in _hk_iout
+          and "futureverb" in _hk_iout)
+    os.remove(os.path.join(_hk_t, ".claude", "settings.local.json"))
+    _hk_i2 = subprocess.run(["bash", os.path.join(REPO, "install.sh"), _hk_t],
+                            capture_output=True, text=True, env=_env(), stdin=subprocess.DEVNULL)
+    check("#153: ...and says nothing of the kind over its own registrations (positive control: "
+          "the reinstall succeeded)",
+          _hk_i2.returncode == 0 and "CANNOT RUN" not in (_hk_i2.stdout or "") + (_hk_i2.stderr or "")
+          and "could not check the registered hooks" not in (_hk_i2.stdout or ""))
+    check("#153: `status` with every registration runnable says nothing about hook verbs (positive "
+          "control: the banner it sits under is there)",
+          "CANNOT RUN" not in _hk_st_ok.stdout and _hk_st_ok.returncode == 0 and _hk_st_ok.stdout.strip())
     check("#91: ...and the reason is on STDOUT, so `2>/dev/null` — which is what anyone writes to "
           "keep a hook quiet — cannot swallow it",
           "GAMELOOP" in _rf.stdout and len(_rf.stdout) > 80)

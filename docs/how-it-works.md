@@ -1438,6 +1438,29 @@ than a gate.
 What this does not do: it does not judge meaning, only text. A paraphrase the regex does not cover is
 silent, which is why the examples travel with the rule and the suite runs them.
 
+### a hook this copy cannot run — `game_loop hooks`, and exit 64
+
+Claude Code reads a hook's exit 2 as BLOCK. argparse exits 2 on any usage error, so a registration
+naming a verb the `bin/` beside it does not have blocked every call it was registered on. A
+consumer's settings registered `game_loop remindhook` on four events while the bin/ beside it was
+a stable build with no such verb: every prompt was dropped and every turn-end refused, in every
+session in the tree, and the host showed nothing to act on (#153).
+
+Two halves, because a hook that silently does nothing is the other half of the same defect:
+
+* **a usage error exits 64** (sysexits' EX_USAGE), never 2. The whole contract: `0` success · `1`
+  a finding or a crash · `2` only a hook blocking the harness · `3` a gate refused · `64` usage.
+* **`game_loop hooks` makes it loud.** It reads both settings layers, takes the verb out of every
+  game_loop command (the plain `.game_loop/bin/game_loop <verb>` and the pinned
+  `exec "$d"/bin/game_loop <verb>`), and checks each against the verbs this copy's own parser
+  accepts. Each gap is named by file, event and verb, and it exits 1. A settings file that does
+  not parse is NOT READ and also exits 1, never counted as a file with nothing registered.
+  `status` prints the same list under the banner, so a session start says it, and `install.sh`
+  prints it after merging hooks.
+
+What it cannot do: a copy installed before this change still exits 2 on an unknown verb. The fix
+protects installs from here on; an older install has to be upgraded to get it.
+
 ### testing the triggers you write — `game_loop guardtest`
 
 The suite proves this tool's own guarantees. A consumer's attachments and hook scripts had nothing,

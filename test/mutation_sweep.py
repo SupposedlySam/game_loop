@@ -2827,6 +2827,31 @@ MUTANTS += [
      'PROVISIONAL floor 1, awaiting measurement.', 1),
 ]
 
+# #153: a hook registration naming a verb the bin/ beside it does not have. Usage errors stopped
+# exiting 2 (block), so these producers are now the only thing that makes such a hook LOUD.
+MUTANTS += [
+    ("settings_hook_commands -> no settings file is read, so no registration is ever checked",
+     ".game_loop/bin/_gl_impl.py::settings_hook_commands", "    return [], [], []\n",
+     ["2 of 2 counted", "names each registration this copy cannot run"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
+    ("game_loop_verbs -> this copy knows no verbs, so every registration is a gap",
+     ".game_loop/bin/_gl_impl.py::game_loop_verbs", "    return set()\n",
+     ["2 of 2 counted"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
+    ("hook_verb_gaps -> no registration is ever a gap",
+     ".game_loop/bin/_gl_impl.py::hook_verb_gaps", "    return [], []\n",
+     ["names each registration this copy cannot run", "says it, loudly, by name"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
+    ("hook_verb_lines -> status and the installer never say a hook cannot run",
+     ".game_loop/bin/_gl_impl.py::hook_verb_lines", "    return []\n",
+     ["says it, loudly, by name", "install.sh names a registration"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
+    ("cmd_hooks -> the check prints nothing and passes",
+     ".game_loop/bin/_gl_impl.py::cmd_hooks", "    return\n",
+     ["says nothing is registered", "names each registration this copy cannot run"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
+]
+
 
 NOT_SWEPT = {
     "test/run.py::_log_kinds": "a suite helper: it reads the sandbox log's records of one kind for "

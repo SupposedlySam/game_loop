@@ -1514,6 +1514,21 @@ elif ".game_loop/bin/game_loop" not in json.dumps(sl):
     print("    or replace your statusLine command with: " + GL_STATUSLINE)
 PY
 
+# CAN THE INSTALLED COPY RUN EVERY HOOK NOW REGISTERED? (#153) Asked of the copy just installed, by
+# running it: the merge above only ever ADDS, so a registration already here from a newer game_loop
+# (another install, the other settings file, a hand edit) survives it naming a verb this bin/ lacks.
+# Before USAGE_EXIT such a hook exited 2 and blocked every prompt in the tree. A payload older than
+# the `hooks` verb cannot answer, and that is said rather than read as "all fine".
+# `|| _hk_rc=$?`, not `; _hk_rc=$?`: under set -e a failing assignment ends the install right here.
+_hk_rc=0
+_hk_out="$(cd "$TARGET" && "$TARGET/.game_loop/bin/game_loop" hooks 2>&1)" || _hk_rc=$?
+case "$_hk_rc" in
+  0) ;;
+  1) echo; printf '%s\n' "$_hk_out" | sed 's/^/  /' ;;
+  *) echo "  note    could not check the registered hooks against this payload (game_loop hooks exited $_hk_rc;"
+     echo "          payloads before #153 do not have the check)" ;;
+esac
+
 
 if [ "$LOCAL_INSTALL" = "1" ]; then
   # ASK GIT, NOT ONE FILE. This used to `grep -qxF` the target's .gitignore, so a repo that ignores

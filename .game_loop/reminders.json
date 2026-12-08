@@ -1,0 +1,19 @@
+{
+  "reminders": [
+    {
+      "name": "game_loop/release-process",
+      "match": "\\blamp\\b|\\breleas(e|es|ed|ing)\\b|--mark stable",
+      "say": "game_loop's release has five required steps. (1) `./.game_loop/bin/verify` passes and the commit lands. (2) `git push origin main`, then check that `git rev-list --count origin/main..main` prints 0. Push BEFORE marking stable, or the mark's lamp-publish trigger skips with \"not pushed yet\". (3) `game_loop self --pin <sha>`, then `confidence --mark stable --ref <sha>`, with nothing else touching the tree while it runs. (4) No CI moves the tag here; the mark moves it locally. Push it by hand: `git push origin stable-<sha8>` and `git push origin --force stable`, then check that `git ls-remote origin refs/tags/stable` names HEAD. SRCode and other machines find a release only through GitHub's `stable` tag. (5) `lamp wishes game_loop` names the commit. Do steps 4 and 5 before you report the release, name the commit in a GitHub comment, or tell another agent it is out.",
+      "fires_on": [
+        "Released as lamp #242, pushed and pinned.",
+        "confidence --mark stable --ref abc123"
+      ],
+      "silent_on": [
+        "git ls-remote origin refs/tags/stable names HEAD after the lamp release",
+        "python3 test/run.py --section foo"
+      ],
+      "unless": "refs/tags/stable",
+      "block_stop": true
+    }
+  ]
+}

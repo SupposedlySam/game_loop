@@ -2712,9 +2712,19 @@ def main():
         check("statusline snapshots rate_limits to limits.json and renders a row",
               r.returncode == 0 and "5h" in r.stdout
               and snap["windows"]["five_hour"]["used_percentage"] == 23.5)
+        _calm_before = json_or_none(limits_f)
         r = gl(proj, "statusline", stdin='{"model":{"display_name":"X"}}')
-        check("statusline stays calm with no rate_limits (API-key auth)",
-              r.returncode == 0 and dig(json_or_none(limits_f), "windows") == {})
+        _calm_after = json_or_none(limits_f)
+        # ABSENT IS NO READING, NOT AN EMPTY ONE (#155). A payload carries no rate_limits until a
+        # session's first response, so this used to empty the snapshot every session shares.
+        check("statusline stays calm with no rate_limits (API-key auth, or a session before its "
+              "first response) and KEEPS the account's windows rather than blanking them",
+              r.returncode == 0
+              and _calm_after["windows"] == _calm_before["windows"]
+              and _calm_after["windows"]["five_hour"]["used_percentage"] == 23.5)
+        check("...and does not move captured_at, so a refresh that said nothing cannot make an old "
+              "figure look fresh to the gates that judge it by age",
+              _calm_after.get("captured_at") == _calm_before.get("captured_at"))
         FakeSlack.posts.clear()
         sl_payload["rate_limits"]["five_hour"]["used_percentage"] = 98.5
         gl(proj, "statusline", stdin=json.dumps(sl_payload))
@@ -2727,6 +2737,121 @@ def main():
         gl(proj, "statusline", stdin=json.dumps(sl_payload))
         check("the same window instance does not page twice (even from another session)",
               not FakeSlack.posts)
+
+        # WHO SAID IT, AND WHETHER IT IS NEWS (#154, #155). The statusline payload REPLAYS the figures
+        # Claude Code last held: measured, it kept seven_day at 96% in every new session while a
+        # stream-json rate_limit_event from the same account said 3%. The merge took the MAX within a
+        # window instance, so even a live lower reading could never land. Own sandbox: the limit gate
+        # tests below depend on the fixture above.
+        print("limits record, and a replayed statusline (#154, #155):")
+        lr = make_sandbox()
+        lr_f = os.path.join(lr, ".game_loop", "limits.json")
+        _R5, _R7 = now_epoch + 3600, now_epoch + 86400
+
+        def lr_tap(five, seven, sid="sess-lr"):
+            return gl(lr, "statusline", sid=sid, stdin=json.dumps({
+                "session_id": sid, "model": {"display_name": "M"},
+                "rate_limits": {"five_hour": {"used_percentage": five, "resets_at": _R5},
+                                "seven_day": {"used_percentage": seven, "resets_at": _R7}}}))
+
+        def lr_rec(*args):
+            return gl(lr, "limits", "record", *args, sid="sess-lr")
+
+        def lr_win(name):
+            return (json_or_none(lr_f) or {}).get("windows", {}).get(name) or {}
+
+        lr_tap(31, 96)
+        lr_tap(31, 96)
+        check("the statusline's figure stands while nothing disagrees, credited to the statusline",
+              lr_win("seven_day").get("used_percentage") == 96
+              and lr_win("seven_day").get("source") == "statusline")
+        _r = lr_rec("--source", "hostx", "--seven-day", "3", "--seven-day-resets", str(_R7))
+        check("a host's fresher LOWER reading replaces it — lower is not staler, and the old MAX "
+              "within a window instance made a stale high figure permanent",
+              _r.returncode == 0 and lr_win("seven_day").get("used_percentage") == 3
+              and lr_win("seven_day").get("source") == "hostx" and "applied" in _r.stdout)
+        check("...and a reading naming ONE window leaves the other exactly as it was",
+              lr_win("five_hour").get("used_percentage") == 31
+              and lr_win("five_hour").get("source") == "statusline")
+        lr_tap(31, 96)
+        lr_tap(31, 96, sid="sess-lr-new")      # a NEW session's payload carries the same replay
+        check("the statusline REPLAYING its old 96% does not undo the correction, from this session "
+              "or a new one — the #154 shape",
+              lr_win("seven_day").get("used_percentage") == 3
+              and lr_win("seven_day").get("source") == "hostx")
+        lr_tap(35, 96)
+        check("...while the same payload's CHANGED five_hour still lands: a replay is judged per "
+              "window, not per payload",
+              lr_win("five_hour").get("used_percentage") == 35)
+        lr_tap(35, 5)
+        check("...and when the statusline's own figure CHANGES it is news again and wins — the "
+              "replay rule demotes repeats, not the statusline",
+              lr_win("seven_day").get("used_percentage") == 5
+              and lr_win("seven_day").get("source") == "statusline")
+        lr_tap(35, 4)
+        check("...and a statusline reading LOWER than the one it gave before lands too: nothing "
+              "keeps a maximum any more",
+              lr_win("seven_day").get("used_percentage") == 4)
+        _held = lr_win("seven_day")
+        _old = lr_rec("--source", "hostx", "--seven-day", "50", "--seven-day-resets", str(_R7),
+                      "--heard-at", str(int(_held["heard_at"]) - 120))
+        check("a reading heard BEFORE the one the snapshot holds is not applied, and the host is "
+              "told why — newest heard wins, whatever its value",
+              _old.returncode == 0 and lr_win("seven_day").get("used_percentage") == 4
+              and "heard after this one" in _old.stdout)
+        _new = lr_rec("--source", "hostx", "--seven-day", "50", "--seven-day-resets", str(_R7),
+                      "--json")
+        _nj = json.loads(_new.stdout or "{}")
+        check("...while the same figure heard NOW is applied, and --json reports the verdict per "
+              "window for a host to read",
+              lr_win("seven_day").get("used_percentage") == 50
+              and _nj.get("verdicts") == {"seven_day": "applied"})
+        _rolled = lr_rec("--source", "hostx", "--seven-day", "1", "--seven-day-resets",
+                         str(_R7 - 7 * 86400))
+        check("a reading for a window instance that has already rolled over is not applied",
+              lr_win("seven_day").get("used_percentage") == 50 and "rolled over" in _rolled.stdout)
+        _st = gl(lr, "status", sid="sess-lr").stdout
+        check("status names which writer each figure came from, so a disagreement can be traced",
+              "heard: 5h from statusline" in _st and "7d from hostx" in _st)
+
+        _before = open(lr_f).read()
+        _bad = {
+            "a figure that is not a number":
+                ("--source", "hostx", "--seven-day", "abc", "--seven-day-resets", str(_R7)),
+            "a percentage over 100":
+                ("--source", "hostx", "--seven-day", "150", "--seven-day-resets", str(_R7)),
+            "a NaN": ("--source", "hostx", "--seven-day", "nan", "--seven-day-resets", str(_R7)),
+            "a figure without its reset": ("--source", "hostx", "--seven-day", "3"),
+            "no window at all": ("--source", "hostx"),
+            "a reading heard in the future":
+                ("--source", "hostx", "--seven-day", "3", "--seven-day-resets", str(_R7),
+                 "--heard-at", str(int(now_epoch) + 3600)),
+            "game_loop's own writer as the source":
+                ("--source", "statusline", "--seven-day", "3", "--seven-day-resets", str(_R7)),
+            "a source that is not a name":
+                ("--source", "a b", "--seven-day", "3", "--seven-day-resets", str(_R7)),
+        }
+        _bad_out = {k: lr_rec(*v) for k, v in _bad.items()}
+        check("bad input is REFUSED with the usage exit, never stored — each of: " + ", ".join(_bad),
+              all(r.returncode == 64 for r in _bad_out.values()))
+        check("...and the snapshot is byte-for-byte unchanged after all of them (nothing stored as 0)",
+              open(lr_f).read() == _before)
+        check("...and the positive control: the same call with a valid figure exits 0 and lands",
+              lr_rec("--source", "hostx", "--seven-day", "7", "--seven-day-resets",
+                     str(_R7)).returncode == 0
+              and lr_win("seven_day").get("used_percentage") == 7)
+
+        _cross = lr_rec("--source", "hostx", "--seven-day", "99", "--seven-day-resets", str(_R7))
+        _limitgate_lr = lambda: gl(lr, "limitgate", stdin=json.dumps(
+            {"tool_name": "Bash", "tool_input": {"command": "rm -f x"}, "session_id": "sess-lr"}))
+        check("a recorded reading runs the crossing logic: over the threshold it stamps crossed_at "
+              "and the limit gate closes",
+              _cross.returncode == 0 and lr_win("seven_day").get("crossed_at")
+              and denied(_limitgate_lr()))
+        lr_rec("--source", "hostx", "--seven-day", "10", "--seven-day-resets", str(_R7))
+        check("...and a recorded reading back under it clears crossed_at and opens the gate, which "
+              "the MAX made impossible inside one window instance",
+              lr_win("seven_day").get("crossed_at") is None and not denied(_limitgate_lr()))
 
         print("limit gate:")
         handoff = os.path.join(proj, ".game_loop", "HANDOFF.md")
@@ -12997,6 +13122,10 @@ def main():
             "--wake-every",
             # guide's --role is worker or lead, and anything else is refused by name.
             "--role",
+            # `limits record`: four numbers and a host name, each REFUSED by name when it does not
+            # parse (exit 64, nothing stored), so a mangled value fails loudly (#155).
+            "--source", "--heard-at", "--five-hour", "--five-hour-resets", "--seven-day",
+            "--seven-day-resets",
             "--exclude", "--exit-code", "--filed", "--instrument", "--mark", "--metric",
             "--milestone", "--null", "--outcome", "--pin", "--positive", "--prove", "--ref",
             "--register", "--release", "--release-deferred", "--rung", "--scale", "--scope",

@@ -210,6 +210,33 @@ age and says when it is stale; the limit gate ignores a stale one, and the watch
 a park on one. A park already running keeps reading the raw snapshot, because nothing refreshes it
 while the account is rate-limited, and an age cut there would wake the run into a dead wall.
 
+**Three writers, one merge, and the statusline only replays.** The tap, the probe and
+`game_loop limits record` all fold readings through one function, per window:
+
+- **Newest heard wins**, lower or higher. The merge used to keep the maximum inside a window
+  instance, on the same retracted premise that usage only rises, and that made a stale high figure
+  permanent: in #154 the snapshot held weekly 96% while a `rate_limit_event` from the same account
+  said 3%, and even `limitprobe --force`, which read the 3%, could not correct it.
+- **A repeat from the statusline is not news.** Claude Code hands the status line command the
+  figures it last held and re-renders them on every refresh; measured in #154, every new session's
+  payload carried the stale 96%. So when the statusline repeats the figure it gave before, it
+  confirms a window it set itself and never overrides another source's newer reading. When its
+  figure changes, it is news again and wins.
+- **A window the reading does not name is kept.** A payload carries no `rate_limits` until a
+  session's first response, and that used to empty the snapshot every session shares.
+- **A reading for a window instance that has already rolled over is dropped**, and a reading back
+  under the threshold clears `crossed_at`; paging stays once per window instance.
+
+`limits record` is the door for a host that hears fresher figures itself — one driving Claude Code
+with `--output-format stream-json` gets a `rate_limit_event` on every turn (#155). Bad input exits 64
+and stores nothing, and `--source` may not be `statusline` or `limitprobe`, so a figure is never
+credited to a writer that did not take it. `status` prints a `heard:` line naming each window's
+source and age.
+
+What this does not do: freshness is still judged on the whole snapshot (`captured_at`), not per
+window, so a weekly figure recorded once stays "fresh" while the statusline keeps refreshing the
+five-hour one. A host is expected to record again when its frame and the snapshot disagree.
+
 ---
 
 ## The guardrails
@@ -1661,7 +1688,7 @@ Everything lives in `.game_loop/`:
 | `bin/notify.py` | optional Slack paging (never enforcement; a Slack outage never breaks a gate) |
 | `config.json` | read roots, allow-write roots, deploy verbs, watchdog + limits knobs |
 | `notify.json` | Slack credentials + per-event paging config (git-ignored) |
-| `limits.json` | the statusline tap's rate-limit snapshot (git-ignored; deliberately account-scoped — sessions share the subscription windows — with cross-session flock + monotonic merge on update) |
+| `limits.json` | the statusline tap's rate-limit snapshot (git-ignored; deliberately account-scoped — sessions share the subscription windows — with cross-session flock; newest reading wins per window, each window carrying its `source` and `heard_at`) |
 | `sessions/<id>/HANDOFF.md` | the limit gate's demanded handoff, PER SESSION (git-ignored; delete after re-absorbing it) |
 | `sessions/<id>/state.json` | counters, phase, mandate, arms — PER Claude Code session (atomic writes; git-ignored) |
 | `sessions/<id>/edited.txt` | the paths this session wrote through Write/Edit, for the commit blast-radius warning (git-ignored) |

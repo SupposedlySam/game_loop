@@ -1874,6 +1874,27 @@ MUTANTS += [
      'PROVISIONAL floor 1, awaiting measurement.', 1),
 ]
 
+# #154/#155: the usage snapshot's source precedence and the `limits record` door. fold_window is
+# mutated in the DANGEROUS direction, every reading applied: that is exactly the merge that let a
+# replayed statusline figure overwrite a host's fresher one a second after it landed.
+MUTANTS += [
+    ("fold_window -> every reading applies: a replayed or older reading overwrites a fresher one",
+     ".game_loop/bin/_gl_impl.py::fold_window",
+     '    return "applied", {"used_percentage": used, "resets_at": resets, "crossed_at": None, '
+     '"notified": False, "source": source, "heard_at": heard_at}\n',
+     ["REPLAYING its old 96%", "heard BEFORE the one the snapshot holds", "already rolled over"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
+    ("limits_sources_line -> status never says which writer a figure came from",
+     ".game_loop/bin/_gl_impl.py::limits_sources_line", "    return None\n",
+     ["names which writer each figure came from"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
+    ("limits_record_reading -> `limits record` takes nothing, whatever the host heard",
+     ".game_loop/bin/_gl_impl.py::limits_record_reading", "    return {}, now_epoch\n",
+     ["fresher LOWER reading replaces it", "same figure heard NOW is applied",
+      "valid figure exits 0 and lands", "recorded reading runs the crossing logic"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
+]
+
 MUTANTS += [
     ("note_line -> a floor nobody explained renders exactly like one somebody accepted",
      "test/mutation_sweep.py::note_line", "    return None\n",
@@ -3207,12 +3228,13 @@ NOT_SWEPT = {
         "and the mismatch. Sweeping it would re-measure through status what three paired "
         "assertions decide at the source.",
     ".game_loop/bin/_gl_impl.py::absorb_rate_limits":
-        "the one place a rate_limits reading becomes the snapshot, extracted so the statusline tap "
-        "and the spawned probe cannot drift apart. Its return is the windows dict, never a silence: "
-        "an empty result means the reading carried no usable window, which the callers report "
-        "explicitly. Neutering it to {} reproduces the no-windows path the suite already drives "
-        "through both callers, and its paging and carry-forward behaviour are asserted through the "
-        "statusline tests that predate the extraction.",
+        "the one place a rate_limits reading becomes the snapshot, shared by the statusline tap, the "
+        "spawned probe and `limits record` so they cannot drift apart. Its return is (windows, "
+        "verdicts), never a silence: an empty verdicts dict means the reading carried no usable "
+        "window, which the callers report explicitly. The decision it makes per window lives in "
+        "fold_window, which IS swept, in the dangerous direction; paging, carry-forward, one window "
+        "not blanking the other, and crossing in both directions are asserted through the "
+        "statusline and `limits record` tests (#154, #155).",
     ".game_loop/bin/_gl_impl.py::_windows_claim_live":
         "the positive-control half of one conditional-absence exercise. Its None is one of three "
         "reported outcomes rather than a silence, and all three are asserted directly in a sandbox: "

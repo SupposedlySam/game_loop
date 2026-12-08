@@ -242,6 +242,13 @@ decides, a window about to reset is not urgent however full it is, and with no s
 waits the longest, since the first probe has the least information and should not also be the most
 frequent. Run one by hand with `game_loop limitprobe --force`.
 
+**Or hand it a reading you already have.** A host that drives Claude Code with
+`--output-format stream-json` sees a `rate_limit_event` on every turn, which is fresher than the
+status line's figure (that one can lag; see #154). Pass it in with
+`game_loop limits record --source <your-host> --seven-day <pct> --seven-day-resets <epoch>`
+(and/or the `--five-hour` pair). The newest reading wins, and `status` says which source each
+figure came from.
+
 ## Optional: let bare `game_loop` work anywhere in the repo
 
 game_loop is a **project-local binary** (`./.game_loop/bin/game_loop`), never a global command — one

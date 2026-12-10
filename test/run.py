@@ -6868,6 +6868,11 @@ def main():
             check("the deploy verbs status reports are the ones the guard enforces",
                   pick(src_gl, r"DEPLOY_VERB_DEFAULTS = \[(.*?)\]")
                   == pick(src_gd, r"defaults = \[(.*?)\]") != [])
+            src_gm = open(os.path.join(SRC_GAME_LOOP, "bin", "guard-mcp-impl.sh")).read()
+            check("#157: the built-in MCP standing writes status reports are the ones the guard "
+                  "enforces",
+                  pick(src_gl, r"MCP_BUILTIN_STANDING_WRITES = \((.*?)\)")
+                  == pick(src_gm, r"BUILTIN_STANDING_WRITES = \((.*?)\)") != [])
 
             # The existing gate must be untouched: a rule whose file changed AFTER its last green
             # run still refuses the commit. Coverage adds a report, it does not soften a check.
@@ -11287,6 +11292,36 @@ def main():
         _cctx = dig(dig(json_text(_rc.stdout), "hookSpecificOutput"), "additionalContext") or ""
         check("...and on the COMPACT source, which is the moment an agent forgets its tools",
               "game_loop verbs for a " in _cctx and "  claim — " in _cctx)
+
+        # #157: A RESUME RIGHT AFTER AN INJECTION DOES NOT REPEAT IT, and nothing else is skipped.
+        def _ctx_of(r):
+            return dig(dig(json_text(r.stdout), "hookSpecificOutput"), "additionalContext") or ""
+        _rs = _start(source="resume")
+        _rsc = _ctx_of(_rs)
+        check("#157: a RESUME minutes after the compact injection says it is not repeating the "
+              "block, instead of sending the whole status a second time",
+              _rs.returncode == 0 and "is still in this session's context" in _rsc
+              and "COST LADDER" not in _rsc)
+        check("#157: ...while COMPACT right after it still sends everything: the compaction "
+              "summarized the earlier block away, so this is the only copy",
+              "COST LADDER" in _ctx_of(_start(source="compact")))
+        check("#157: ...and a resume of a DIFFERENT session gets the full block — the record is "
+              "per session",
+              "COST LADDER" in _ctx_of(_start(source="resume", sid="sess-ss-other")))
+        _ssf = os.path.join(ss, ".game_loop", "sessions", "sess-ss", "state.json")
+        with open(_ssf) as f:
+            _sst = json.load(f)
+        _sst["session_start_delivered"]["at"] = "2020-01-01T00:00:00"
+        with open(_ssf, "w") as f:
+            json.dump(_sst, f)
+        check("#157: ...and a resume long after the last injection gets a FRESH status, not a "
+              "pointer to one from then",
+              "COST LADDER" in _ctx_of(_start(source="resume")))
+        _sst["session_start_delivered"]["at"] = "not a time"
+        with open(_ssf, "w") as f:
+            json.dump(_sst, f)
+        check("#157: ...and an unreadable record is never a reason to withhold it",
+              "COST LADDER" in _ctx_of(_start(source="resume")))
         # WHICH index is decided by where the session stands, so both places are driven for real:
         # a main checkout and a linked worktree of it, with nothing else different.
         _wr = tempfile.mkdtemp(prefix="gl-role-")
@@ -12346,15 +12381,39 @@ def main():
         # level down. Each one writes, so each must be MUTATING, never read-only.
         _ui = ["mcp__marionette__tap", "mcp__marionette__enter_text",
                "mcp__marionette__scroll_to", "mcp__marionette__swipe", "mcp__llm_chat__say"]
-        _uir = {t: _call(t) for t in _ui}
-        check("UI input (tap, enter_text, scroll_to, swipe) and llm_chat's `say` are CLASSIFIED as "
+        _uir = {t: _call(t) for t in _ui[:4] + ["mcp__otherchat__say"]}
+        check("UI input (tap, enter_text, scroll_to, swipe) and a chat `say` are CLASSIFIED as "
               "mutations — refused by default as MUTATING, not as unclassifiable or read-only",
               all(d == "deny" and "classified as MUTATING" in r for d, r in _uir.values()))
         _set(mcp_standing_writes=["mcp__marionette__"])
         check("...so the marionette server grant gravity_brew already holds covers all four UI verbs",
-              all(_call(t)[0] == "allow" for t in _ui[:4])
-              and _call("mcp__llm_chat__say")[0] == "deny")
+              all(_call(t)[0] == "allow" for t in _ui[:4]))
         _set(mcp_standing_writes=[])
+
+        # #157: llm_chat's own `say` is a BUILT-IN standing write. The same post through the
+        # `llm_chat say` CLI from Bash was never gated, so the refusal cost an orchestrator one
+        # human grant per message to its own Crawler rooms and protected nothing. Paired with the
+        # `mcp__otherchat__say` refusal above: the exemption is that exact tool, not the verb.
+        _lp = os.path.join(sw, ".game_loop", "log.jsonl")
+        _ln0 = sum(1 for _ in open(_lp)) if os.path.exists(_lp) else 0
+        check("#157: mcp__llm_chat__say runs with NO config grant — a built-in standing write",
+              _call("mcp__llm_chat__say")[0] == "allow")
+        with open(_lp) as f:
+            _new = list(f)[_ln0:]
+        check("#157: ...and it is LOGGED as a standing write the harness granted (grain built-in), "
+              "so it stays countable apart from a project's own grants",
+              any('"standing_mcp_write"' in ln and '"built-in"' in ln and "llm_chat__say" in ln
+                  for ln in _new))
+        check("#157: ...and an argument-level mutation still refuses it",
+              _call("mcp__llm_chat__say", {"force": True})[0] == "deny")
+        _set(mcp_writes="disabled")
+        check("#157: ...and mcp_writes disabled still shuts it, so #53 stays absolute",
+              _call("mcp__llm_chat__say")[0] == "deny")
+        _set(mcp_writes="gated")
+        check("#157: ...and status names it as built-in, so the open door is visible without "
+              "reading the guard",
+              "BUILT-IN STANDING, every project: mcp__llm_chat__say"
+              in gl(sw, "status", sid="sess-sw").stdout)
 
         # THE REMEDY TEXT POINTED AT THE DISHONEST OPTION. The only fix the UNCLASSIFIABLE refusal
         # offered was mcp_read_only_tools, which for a tool that writes is a false statement the

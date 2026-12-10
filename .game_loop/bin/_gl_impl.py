@@ -396,6 +396,11 @@ NOTES_FILES = [o["path"] for o in OWNED_FILES if not o["rule"]]
 DEPLOY_VERB_DEFAULTS = ["npm publish", "yarn publish", "pnpm publish", "twine upload",
                         "gh release create", "docker push"]
 
+# MCP tools standing in every project whatever its config says (#157). A copy for reporting only —
+# bin/guard-mcp-impl.sh's BUILTIN_STANDING_WRITES owns the enforcing list, and the reason is written
+# there; a test asserts the two agree.
+MCP_BUILTIN_STANDING_WRITES = ("mcp__llm_chat__say",)
+
 DEFAULT_STATE = {
     "version": "1.0",
     "claim_count": 0,
@@ -11242,6 +11247,41 @@ def waiting_report():
 
 SESSION_START_PROBE = os.path.join(ROOT, "probe", "session-start.json")
 
+# A RESUME SOON AFTER AN INJECTION REPEATS IT (#157). On a reload the host resumes the session from
+# its transcript, and the transcript still holds the block injected moments earlier, so a second
+# full status put ~24KB of identical context in every later request until the next compaction.
+# Measured in this repo's own transcript on 2026-12-10: SessionStart(compact) at 22:30:00, then
+# SessionStart(resume) at 22:35:31, with no compaction between, so both blocks were live.
+#
+# THE KEY IS "NO COMPACTION SINCE", NOT A TIME WINDOW. A plain "injected in the last N seconds" rule
+# was the suggested fix, and the same transcript refutes it: resume at 2026-12-08 22:26:12, compact
+# at 22:27:39. That compaction summarized the first block away, so the second was the ONLY copy, and
+# a time window would have dropped it. Every compaction runs this hook with source "compact" and
+# re-records, so "the last injection recorded for this session" is always later than the last
+# compaction. Only `resume` is ever skipped: "compact" and "clear" just emptied the context, and
+# "startup" is a fresh one.
+#
+# THE WINDOW STILL BOUNDS IT, for staleness: a resume days later should see today's status, not the
+# one already in context from then. Ten minutes covers a reload and not a session left overnight.
+SESSION_START_REPEAT_SEC = 600
+
+
+def session_start_repeat(prev, source, session, at):
+    """True when this SessionStart would repeat a block still in the session's context. Pure.
+
+    `prev` is the record the last delivery left ({"at", "session", "source"}), `at` is now as a
+    datetime. Anything missing or unparseable answers False: an unknown is never a reason to
+    withhold the orientation."""
+    if source != "resume" or not session or not isinstance(prev, dict):
+        return False
+    if prev.get("session") != session:
+        return False
+    try:
+        age = (at - datetime.datetime.fromisoformat(str(prev.get("at")))).total_seconds()
+    except (TypeError, ValueError):
+        return False
+    return 0 <= age < SESSION_START_REPEAT_SEC
+
 
 def cmd_sessionstart(s, a, payload):
     """Run `status` at session start (and after a compaction), and inject it into the session.
@@ -11320,6 +11360,23 @@ def cmd_sessionstart(s, a, payload):
             "project": config().get("project_name"), "session": SESSION})
     except Exception:  # noqa: BLE001 — no attachment gets to cost a session its start
         fired = []
+    _source = payload.get("source") or ""
+    _sid = payload.get("session_id") or ""
+    if session_start_repeat(s.get("session_start_delivered"), _source, _sid,
+                            datetime.datetime.now()):
+        # SAID, NOT SILENT: the hook fired and chose not to repeat itself, and a reader must be able
+        # to tell that from a hook that never ran. Triggers above still fired: they act, they do not
+        # orient, and a resume is still a session start.
+        _at = str(s["session_start_delivered"].get("at", ""))
+        parts = ["game_loop: the status injected at %s is still in this session's context (no "
+                 "compaction since), so it is not repeated (#157). Run `game_loop status` for a "
+                 "fresh one." % _at[11:16]]
+        if fired:
+            parts.append("\n".join(fired))
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": payload.get("hook_event_name") or "SessionStart",
+            "additionalContext": "\n".join(parts)}}))
+        return
     parts = []
     try:
         import io
@@ -11347,6 +11404,18 @@ def cmd_sessionstart(s, a, payload):
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": payload.get("hook_event_name") or "SessionStart",
         "additionalContext": "\n".join(parts)}}))
+    # RECORDED AFTER THE PRINT, never before: a run the host cancels mid-status (seen 2026-12-07,
+    # hook_cancelled on a compact) delivered nothing, and recording it first would make the next
+    # resume skip a block that never arrived. Re-loaded because cmd_status may have saved state.
+    # Only with a real session id: without one this is the repo-wide state, shared by sessions.
+    if _sid and payload.get("hook_event_name", "SessionStart") == "SessionStart":
+        try:
+            sys.stdout.flush()
+            _st = load()
+            _st["session_start_delivered"] = {"at": now(), "session": _sid, "source": _source}
+            save(_st)
+        except Exception:  # noqa: BLE001 — the record is an optimisation; never cost the start
+            pass
 
 
 # ---------------------------------------------------------------- remind
@@ -14460,7 +14529,11 @@ def coverage_report(s):
                          "here can check that")
             lines.append("           it does — only that somebody with commit access to config "
                          "said so.")
-        _sw = [str(x) for x in (cfg.get("mcp_standing_writes") or [])]
+        _sw = [str(x) for x in (cfg.get("mcp_standing_writes") or [])
+               if str(x) not in MCP_BUILTIN_STANDING_WRITES]
+        lines.append("           BUILT-IN STANDING, every project: "
+                     + ", ".join(MCP_BUILTIN_STANDING_WRITES)
+                     + " (the same post `llm_chat say` makes ungated from Bash, #157)")
         if _sw:
             lines.append(f"           STANDING, no human needed ({len(_sw)}): " + ", ".join(_sw))
             lines.append("           Exact name or whole-server prefix; never an irreversible verb, "

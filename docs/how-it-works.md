@@ -467,6 +467,12 @@ argument-level finding still refuses, an irreversible verb still refuses, `mcp_w
 still makes the whole list inert, and every consumption is logged — with which grain allowed it, so
 an audit can review the rule rather than just observe that something permitted the call.
 
+One entry is built in, in every project: `mcp__llm_chat__say` (#157). The same post through the
+`llm_chat say` CLI from Bash was never gated, so the refusal bought a human grant per message to an
+orchestrator's own Crawler rooms and no protection. It is still a standing write, not a read: logged
+with grain `built-in`, refused on an argument-level finding, and shut by `mcp_writes: "disabled"`.
+Only the exact tool is named, so a `say` on any other server is still gated.
+
 One tier a prefix does **not** inherit: `merge`, `publish`, `deploy`, `release`, `push`. Those still
 need the tool named exactly. Under an enumeration, granting one was the deliberate act of typing it
 out; under a prefix it would be inherited from which list a verb happens to sit in — and that is the

@@ -1893,6 +1893,10 @@ MUTANTS += [
      ["fresher LOWER reading replaces it", "same figure heard NOW is applied",
       "valid figure exits 0 and lands", "recorded reading runs the crossing logic"],
      'PROVISIONAL floor 1, awaiting measurement.', 1),
+    ("session_start_repeat -> every resume re-sends the whole status block (#157)",
+     ".game_loop/bin/_gl_impl.py::session_start_repeat", "    return False\n",
+     ["is not repeating the block"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
 ]
 
 MUTANTS += [

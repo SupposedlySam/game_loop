@@ -464,6 +464,8 @@ reads. `game_loop guide --index [--role worker|lead]` is one line per verb, and 
 prints it on every start and after every compaction: the worker list in a linked worktree, the lead
 list anywhere else. Hook verbs are never in it. A `resume` within ten minutes of the last injection,
 with no compaction since, gets one line instead, because the block is still in context (#157).
+The injected COVERAGE block is brief: each rail's verdict and every ⚠. `game_loop status` prints
+the full one, including what none of the rails can see (#158).
 
 ```
 ./.game_loop/bin/game_loop trans --tier T0|T1|T2|T3 --milestone ".." --doing ".."   # record a phase transition

@@ -219,6 +219,10 @@ def gl(proj, *args, stdin=None, sid=None, **envx):
 # named failure rather than as silence.
 WATCHDOG_TIMEOUT_SEC = 30
 
+# The brief COVERAGE block SessionStart injects, in the sessionstart sandbox, in bytes (#158). A
+# ratchet: raise it in the commit that adds a line worth carrying at every start, and say why.
+SESSIONSTART_COVERAGE_CEILING = 1200   # measured 1,012 on 2026-12-10
+
 
 class _TimedOut:
     """A bounded run that did not finish. Shaped like a CompletedProcess so callers read the same,
@@ -11322,6 +11326,38 @@ def main():
             json.dump(_sst, f)
         check("#157: ...and an unreadable record is never a reason to withhold it",
               "COST LADDER" in _ctx_of(_start(source="resume")))
+
+        # #158: SESSIONSTART CARRIES THE BRIEF COVERAGE, `status` THE FULL ONE. A wholly trusted
+        # server is set so there is a ⚠ to keep: the brief form is judged on what it must not drop.
+        with open(_sscfg) as f:
+            _c158 = json.load(f)
+        _c158["mcp_trusted_servers"] = ["mcp__ours__"]
+        with open(_sscfg, "w") as f:
+            json.dump(_c158, f)
+        _b = _ctx_of(_start(source="compact"))
+        _full = gl(ss, "status", sid="sess-ss").stdout
+        _heads = [ln for ln in _full.splitlines() if re.match(r"^  [a-z]+ *: ", ln)]
+        _warns = [ln for ln in _full.splitlines() if "⚠" in ln]
+        check("#158: status still prints the FULL coverage block, prose and blind spots included "
+              "(and has rails and a ⚠ to compare against)",
+              "NONE of this sees" in _full and "denied WITHOUT being named" in _full
+              and len(_heads) >= 6 and _warns)
+        check("#158: the SessionStart block keeps EVERY rail's headline and EVERY ⚠ line the full "
+              "block has",
+              all(h in _b for h in _heads) and all(w in _b for w in _warns))
+        check("#158: ...including the trusted server's NAME, on the ⚠ line itself",
+              any("⚠" in ln and "mcp__ours__" in ln for ln in _b.splitlines()))
+        check("#158: ...and drops the continuation prose, pointing at `game_loop status` for it",
+              "denied WITHOUT being named" not in _b and "NONE of this sees" not in _b
+              and "the full block, and what NONE of these rails sees: `game_loop status`" in _b)
+        # A CEILING, NOT A TARGET (wbot's ratchet, #158): the brief form's bytes in this sandbox.
+        # Measured 2026-12-10; raise it in the commit that adds something worth the bytes.
+        _cov_b = _b[_b.find("COVERAGE (brief"):_b.find("`game_loop status`")]
+        check("#158: the brief coverage block stays under its byte ceiling (%d now)" % len(_cov_b),
+              0 < len(_cov_b.encode()) <= SESSIONSTART_COVERAGE_CEILING)
+        _c158.pop("mcp_trusted_servers")
+        with open(_sscfg, "w") as f:
+            json.dump(_c158, f)
         # WHICH index is decided by where the session stands, so both places are driven for real:
         # a main checkout and a linked worktree of it, with nothing else different.
         _wr = tempfile.mkdtemp(prefix="gl-role-")

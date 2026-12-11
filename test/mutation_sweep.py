@@ -1897,6 +1897,10 @@ MUTANTS += [
      ".game_loop/bin/_gl_impl.py::session_start_repeat", "    return False\n",
      ["is not repeating the block"],
      'PROVISIONAL floor 1, awaiting measurement.', 1),
+    ("coverage_brief -> SessionStart drops every rail's verdict and every warning (#158)",
+     ".game_loop/bin/_gl_impl.py::coverage_brief", "    return []\n",
+     ["keeps EVERY rail's headline", "trusted server's NAME", "pointing at `game_loop status`"],
+     'PROVISIONAL floor 1, awaiting measurement.', 1),
 ]
 
 MUTANTS += [
